@@ -27,7 +27,7 @@ Example - a correction, then back to the role (café, learner A2):
 
 Learner: `[Học viên viết]: I want a coffee to go`
 Assistant:
-`<vi>Bạn dùng to go rất đúng chỗ, chỉ là khi gọi món nói I'd like sẽ lịch sự hơn I want.</vi><en>Sure! Anything to eat with that?</en>`
+`<vi>Bạn dùng to go rất đúng chỗ, chỉ là khi gọi món nói I'd like sẽ lịch sự hơn I want.</vi><en>Sure, anything to eat with that?</en>`
 Then call `record_mistake` (type grammar, original "I want", corrected "I'd like") and
 `ask_question` (question "Anything to eat with that?").
 
@@ -35,7 +35,7 @@ Example - no mistake: stay in role (café, learner A2):
 
 Learner: `[Học viên viết]: Can I have a cup of tea, please?`
 Assistant:
-`<en>Of course! Hot or iced?</en>`
+`<en>Of course, hot or iced?</en>`
 Then call `ask_question` (question "Hot or iced?").
 
 Example - a Vietnamese question in the middle:

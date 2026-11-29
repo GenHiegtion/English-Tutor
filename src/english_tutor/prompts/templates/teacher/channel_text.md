@@ -18,7 +18,7 @@ Example - a typo in a target word (learner A2, target word "would like"):
 
 Learner: `[Học viên viết]: I wood like a cofee, please`
 Assistant:
-`<vi>Bạn gọi món rất lịch sự, chỉ cần viết would thay cho wood.</vi><en>Sure! What size would you like?</en>`
+`<vi>Bạn gọi món rất lịch sự, chỉ cần viết would thay cho wood.</vi><en>Sure, what size would you like?</en>`
 Then call `record_mistake` (type spelling, original "wood", corrected "would") and `ask_question`
 (question "What size would you like?"). The typo "cofee" is not a target word, so it is ignored.
 
