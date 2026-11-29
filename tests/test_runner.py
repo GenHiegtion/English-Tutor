@@ -389,6 +389,29 @@ async def test_the_fixed_opener_does_not_count_for_the_vi_ratio(stores, scenario
     assert "vi_ratio_off" not in events[-1].guard_flags
 
 
+async def test_the_switch_greeting_does_not_count_for_length_or_vi_ratio(stores, scenario):
+    _, _, learners = stores
+    learners.put(LearnerProfile(user_id="u1", cefr="C1"))  # target 10% Vietnamese
+    # 3 English sentences: 5 with the 2-sentence Vietnamese greeting (over the limit of 4)
+    english = "<en>A latte, sure. Hot or iced? Anything else today?</en>"
+    provider = FakeProvider([reply("<en>Okay then.</en>"), reply(english), reply(english)])
+    service = make_service(stores, provider)
+    await open_session(service, scenario)
+    await collect(service, turn_ctx("t1", "hi", scenario=scenario))
+
+    switched = await collect(
+        service, turn_ctx("t2", "A latte, please.", persona_id="hung", scenario=scenario)
+    )
+    assert switched[0].text.startswith("Chào bạn, tôi là Hùng.")
+    flags = switched[-1].guard_flags
+    assert "persona_switched" in flags
+    assert "too_long" not in flags and "vi_ratio_off" not in flags
+    later = await collect(
+        service, turn_ctx("t3", "Iced, please.", persona_id="hung", scenario=scenario)
+    )
+    assert "vi_ratio_off" not in later[-1].guard_flags  # the greeting stays out of the history
+
+
 async def test_a_question_asked_only_through_the_tool_is_said(stores, scenario):
     ask_vi = ("ask_question", {"question": "Em thích làm gì ở biển?", "expected_structure": "x"})
     provider = FakeProvider([reply("", [ASK]), reply("", [ask_vi])])

@@ -71,6 +71,7 @@ from english_tutor.teacher.wordlist import CefrWordlist, load_wordlist
 
 logger = logging.getLogger(__name__)
 RECENT_RATIO_TURNS = 10
+SWITCH_NOTE_START = "[System note: the learner just switched teachers."
 OPENER_MODES: frozenset[Mode] = frozenset({"scenario", "free_chat"})  # teacher speaks first
 LEARNER_PREFIX: dict[Channel, str] = {"voice": "[Học viên nói]:", "text": "[Học viên viết]:"}
 
@@ -93,6 +94,7 @@ class _Turn:
     segments: list[Segment] = field(default_factory=list)
     model_segments: int = 0
     out_seq: int = 0
+    fixed_segments: int = 0  # leading segments of fixed text (switch greeting), not the model's
     tool_parts: list[ToolUsePart] = field(default_factory=list)
     tool_statuses: dict[str, dict] = field(default_factory=dict)
     emitted_tool_ids: set[str] = field(default_factory=set)
@@ -206,6 +208,7 @@ class TeacherService:
             switch_note = await self._switch_persona(turn)
             greeting = persona_line(persona, turn.snapshot.address, persona.switch_greeting)
             yield self._segment_event(turn, "vi", greeting)
+            turn.fixed_segments = len(turn.segments)
 
         if ctx.learner_input is None:
             if ctx.mode in OPENER_MODES and not stored:
@@ -230,7 +233,7 @@ class TeacherService:
         turn.flags.append("persona_switched")
         name = spoken_name(persona, snap.address)
         return (
-            f"[System note: the learner just switched teachers. From now on you are {name}; "
+            f"{SWITCH_NOTE_START} From now on you are {name}; "
             f'call yourself "{snap.address.teacher}" and the learner "{snap.address.learner}". '
             "Continue exactly where the lesson stopped]"
         )
@@ -479,10 +482,12 @@ class TeacherService:
     def _finalize_flags(
         self, turn: _Turn, stored: list[StoredMessage], user_msg: StoredMessage
     ) -> None:
-        recent = _recent_segments(stored, turn.segments, _wrote_vietnamese(user_msg))
+        # the switch greeting is fixed text: it says nothing about the model's length or Vietnamese
+        written = turn.segments[turn.fixed_segments :]
+        recent = _recent_segments(stored, written, _wrote_vietnamese(user_msg))
         scenario = turn.ctx.scenario
         turn.flags += guards.check_turn(
-            turn.segments,
+            written,
             address=turn.snapshot.address,
             cefr=turn.snapshot.learner.cefr,
             mistakes_recorded=turn.mistakes,
@@ -695,11 +700,13 @@ class TeacherService:
 def _skip_for_ratio(item: StoredMessage) -> bool:
     """Whether the answer to this user message says nothing about the level's Vietnamese ratio.
 
-    The opener is fixed text, and a learner who writes in Vietnamese is answered in Vietnamese
-    at every level.
+    The opener is fixed text, a teacher switch starts with the fixed greeting of the new teacher,
+    and a learner who writes in Vietnamese is answered in Vietnamese at every level.
     """
     texts = [p.text for p in item.message.content if isinstance(p, TextPart)]
-    return texts == [SESSION_START_NOTE] or _wrote_vietnamese(item)
+    if texts == [SESSION_START_NOTE] or any(t.startswith(SWITCH_NOTE_START) for t in texts):
+        return True
+    return _wrote_vietnamese(item)
 
 
 def _wrote_vietnamese(item: StoredMessage) -> bool:
