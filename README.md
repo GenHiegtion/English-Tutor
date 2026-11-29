@@ -15,7 +15,7 @@ Pipecat voice bot calls for voice. The app itself holds no AI code.
   (NVIDIA, FPT Smart Cloud, FPT Quantum AI & Cyber Security Institute; CC BY 4.0); no record
   was copied.
 - **Models:** all calls go through [OpenRouter](https://openrouter.ai) with the Anthropic SDK
-  (Haiku 5.5 primary, GPT-6 Luna as hedged fallback).
+  (Haiku 5.5 served by Anthropic; hedged fallback: the same model served by Google Vertex).
 - **Data:** the app's Postgres database (Neon). The app's Alembic migrations own the schema;
   English Tutor never creates or migrates tables.
 
@@ -42,6 +42,7 @@ development only (`--offline` also skips OpenRouter).
 | `OPENROUTER_API_KEY` | yes, except `--offline` | OpenRouter key for every LLM call |
 | `ENGLISH_TUTOR_<ROLE>_MODEL` | no | override the primary model of a role (`TEACHER`, `EXAMINER`, `REPORTER`, `WRITER`) |
 | `ENGLISH_TUTOR_<ROLE>_FALLBACK_MODEL` | no | override the hedged fallback; `none` disables it |
+| `ENGLISH_TUTOR_<ROLE>_PROVIDER` / `_FALLBACK_PROVIDER` | no | OpenRouter provider slug serving that model (`anthropic`, `google-vertex`, `amazon-bedrock`...); setting a model without its provider clears the default one |
 | `ENGLISH_TUTOR_LOG_LEVEL` | no | level of the `english_tutor` loggers (CLI default `WARNING`, service `INFO`) |
 | `DATABASE_URL` | service, eval export | app Postgres URL (see "Database role" below) |
 | `ENGLISH_TUTOR_BACKEND_API_KEY` | service, one credential at least | key of the app backend |
@@ -131,7 +132,7 @@ from english_tutor.teacher.runner import TeacherService
 
 service = TeacherService(
     primary=OpenRouterProvider(),
-    fallback=OpenRouterProvider().with_model("openai/gpt-6-luna"),
+    fallback=OpenRouterProvider().with_model("anthropic/claude-haiku-5.5", "google-vertex"),
     history=...,
     personas=...,
     learners=...,  # port implementations (see below)

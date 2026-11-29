@@ -58,8 +58,7 @@ def build_service(
         routes = load_routes()  # after load_dotenv, so .env overrides apply
         openrouter = OpenRouterProvider(routes=routes)
         primary = openrouter
-        fallback_model = routes["teacher"].fallback_model
-        fallback = openrouter.with_model(fallback_model) if fallback_model else None
+        fallback = openrouter.fallback("teacher")
     return TeacherService(
         primary=primary,
         fallback=fallback,

@@ -30,6 +30,42 @@ def test_empty_keeps_default_and_none_disables_fallback():
     assert routes["teacher"].fallback_model is None
 
 
+def test_teacher_falls_back_to_the_same_model_through_vertex():
+    teacher = DEFAULT_ROUTES["teacher"]
+    assert teacher.fallback_model == teacher.model
+    assert teacher.provider is None and teacher.fallback_provider == "google-vertex"
+
+
+def test_provider_overrides_apply():
+    routes = load_routes(
+        {
+            "ENGLISH_TUTOR_TEACHER_PROVIDER": "amazon-bedrock",
+            "ENGLISH_TUTOR_TEACHER_FALLBACK_PROVIDER": " azure/global ",
+        }
+    )
+    assert routes["teacher"].provider == "amazon-bedrock"
+    assert routes["teacher"].fallback_provider == "azure/global"
+
+
+def test_model_without_provider_clears_the_default_provider():
+    routes = load_routes({"ENGLISH_TUTOR_TEACHER_FALLBACK_MODEL": "openai/gpt-6-luna"})
+    assert routes["teacher"].fallback_model == "openai/gpt-6-luna"
+    assert routes["teacher"].fallback_provider is None
+    both = load_routes(
+        {
+            "ENGLISH_TUTOR_TEACHER_FALLBACK_MODEL": "anthropic/claude-haiku-5.5",
+            "ENGLISH_TUTOR_TEACHER_FALLBACK_PROVIDER": "amazon-bedrock",
+        }
+    )
+    assert both["teacher"].fallback_provider == "amazon-bedrock"
+
+
+@pytest.mark.parametrize("bad", ["Google Vertex", "-vertex", "vertex/", "a/b/c"])
+def test_malformed_provider_slug_is_rejected(bad):
+    with pytest.raises(ConfigError, match="ENGLISH_TUTOR_TEACHER_PROVIDER"):
+        load_routes({"ENGLISH_TUTOR_TEACHER_PROVIDER": bad})
+
+
 @pytest.mark.parametrize("bad", ["claude-haiku", "anthropic/", "/haiku", "anthropic/claude haiku"])
 def test_malformed_model_id_is_rejected(bad):
     with pytest.raises(ConfigError, match="ENGLISH_TUTOR_TEACHER_MODEL"):

@@ -70,6 +70,7 @@ class CaseResult(BaseModel):
     learner: str
     run: int = 0  # 0-based repeat index (run_eval --repeat)
     model: str = ""
+    provider: str = ""  # who served the case turn, as OpenRouter reports it
     prompt_version: str = ""
     segments: list[SegmentOut] = Field(default_factory=list)
     mistakes: list[MistakeOut] = Field(default_factory=list)

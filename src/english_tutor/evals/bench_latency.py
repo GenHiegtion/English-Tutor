@@ -1,6 +1,9 @@
 """Measure teacher latency and cost from this machine, through the real teacher pipeline.
 
-Usage: uv run python -m english_tutor.evals.bench_latency [n] [model ...]
+Usage: uv run python -m english_tutor.evals.bench_latency [n] [model[@provider] ...]
+
+``model@provider`` pins the OpenRouter provider (e.g. ``anthropic/claude-haiku-5.5@google-vertex``);
+a bare ``anthropic/`` model goes to Anthropic.
 
 Each model gets its own ``free_chat`` session with the real prompt, tools and history, and no
 fallback, so the numbers belong to that model alone. Reported per model:
@@ -29,7 +32,7 @@ from english_tutor.teacher.context import LearnerInput, TurnContext
 from english_tutor.teacher.events import OutputSegment, TurnEnd, TurnFailed
 from english_tutor.teacher.runner import TeacherService
 
-MODELS = ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]
+MODELS = ["anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5.5@google-vertex"]
 LINES = [
     "Hi, I want practice English today",
     "I like play football with my friends",
@@ -48,11 +51,12 @@ def _pct(values: list[float], q: int) -> float:
     return statistics.quantiles(values, n=10)[q - 1] if len(values) >= 2 else values[0]
 
 
-async def bench(model: str, n: int) -> None:
+async def bench(target: str, n: int) -> None:
+    model, _, provider = target.partition("@")
     learners = MemoryLearnerStore([LearnerProfile(user_id="bench", cefr="A2", age_band="adult")])
     history = MemoryHistoryStore()
     service = TeacherService(
-        primary=OpenRouterProvider().with_model(model),
+        primary=OpenRouterProvider().with_model(model, provider or None),
         history=history,
         personas=MemoryPersonaStore.from_seed(),
         learners=learners,
@@ -94,10 +98,10 @@ async def bench(model: str, n: int) -> None:
         if row.session_id == sid
     )
     if not ttfts:
-        print(f"{model}: no results ({errors} failed turns)")
+        print(f"{target}: no results ({errors} failed turns)")
         return
     print(
-        f"{model}: n={len(ttfts)} failed={errors}\n"
+        f"{target}: n={len(ttfts)} failed={errors}\n"
         f"  TTFT          median={statistics.median(ttfts):.0f}ms p90={_pct(ttfts, 9):.0f}ms "
         f"max={max(ttfts):.0f}ms\n"
         f"  first segment median={statistics.median(firsts):.0f}ms p90={_pct(firsts, 9):.0f}ms\n"

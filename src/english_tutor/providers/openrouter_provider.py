@@ -110,10 +110,13 @@ class OpenRouterProvider:
         *,
         routes: dict[str, ModelRoute] | None = None,
         model: str | None = None,
+        provider: str | None = None,
         client: anthropic.AsyncAnthropic | None = None,
     ) -> None:
         self.routes = routes or load_routes()
-        self.model_override = model  # used by the fallback provider
+        # used by the fallback provider and the latency bench: one model, one provider, every role
+        self.model_override = model
+        self.provider_override = provider
         if client is None:
             key = api_key or os.environ.get(API_KEY_ENV)
             if not key:
@@ -124,19 +127,36 @@ class OpenRouterProvider:
             )
         self.client = client
 
-    def with_model(self, model: str) -> OpenRouterProvider:
-        return OpenRouterProvider(routes=self.routes, model=model, client=self.client)
+    def with_model(self, model: str, provider: str | None = None) -> OpenRouterProvider:
+        """The same client pinned to ``model``, served by ``provider`` (see ``provider_for``)."""
+        return OpenRouterProvider(
+            routes=self.routes, model=model, provider=provider, client=self.client
+        )
+
+    def fallback(self, role: str) -> OpenRouterProvider | None:
+        """The hedged fallback of ``role``'s route, or None when the route has none."""
+        route = self.routes[role]
+        if not route.fallback_model:
+            return None
+        return self.with_model(route.fallback_model, route.fallback_provider)
 
     def model_for(self, role: str) -> str:
         return self.model_override or self.routes[role].model
+
+    def provider_for(self, role: str) -> str | None:
+        """OpenRouter provider slug for the call; an ``anthropic/`` model defaults to Anthropic."""
+        slug = self.provider_override if self.model_override else self.routes[role].provider
+        if slug is None and self.model_for(role).startswith("anthropic/"):
+            slug = "anthropic"
+        return slug
 
     # ---------------------------------------------------------------- request
     def build_params(self, req: LLMRequest) -> dict[str, Any]:
         route = self.routes[req.role]
         model = self.model_for(req.role)
         provider_opts: dict[str, Any] = {"allow_fallbacks": False, "data_collection": "deny"}
-        if model.startswith("anthropic/"):
-            provider_opts["order"] = ["anthropic"]
+        if slug := self.provider_for(req.role):
+            provider_opts["order"] = [slug]
         output_config: dict[str, Any] = {"effort": route.effort}
         if req.json_schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": req.json_schema}
