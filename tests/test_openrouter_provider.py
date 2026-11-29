@@ -4,7 +4,7 @@ import anthropic
 import httpx
 import pytest
 
-from english_tutor.config import ConfigError
+from english_tutor.config import DEFAULT_ROUTES, ConfigError
 from english_tutor.providers.base import (
     CallMeta,
     LLMRequest,
@@ -173,13 +173,38 @@ def test_request_params_cache_and_routing():
     ]
 
 
-def test_fallback_model_has_no_anthropic_order():
+def test_non_anthropic_model_has_no_provider_order():
     p = (
         OpenRouterProvider(client=FakeClient())
         .with_model("openai/gpt-6-luna")
         .build_params(make_req())
     )
     assert p["model"] == "openai/gpt-6-luna" and "order" not in p["extra_body"]["provider"]
+
+
+def test_default_fallback_is_haiku_through_vertex_without_provider_fallbacks():
+    fallback = OpenRouterProvider(routes=DEFAULT_ROUTES, client=FakeClient()).fallback("teacher")
+    assert fallback is not None
+    p = fallback.build_params(make_req())
+    assert p["model"] == "anthropic/claude-haiku-5.5"
+    assert p["extra_body"]["provider"] == {
+        "allow_fallbacks": False,
+        "data_collection": "deny",
+        "order": ["google-vertex"],
+    }
+
+
+def test_route_provider_pins_the_primary():
+    routes = {**DEFAULT_ROUTES}
+    routes["teacher"] = routes["teacher"].model_copy(update={"provider": "amazon-bedrock"})
+    p = OpenRouterProvider(routes=routes, client=FakeClient()).build_params(make_req())
+    assert p["extra_body"]["provider"]["order"] == ["amazon-bedrock"]
+
+
+def test_no_fallback_when_the_route_has_none():
+    routes = {**DEFAULT_ROUTES}
+    routes["teacher"] = routes["teacher"].model_copy(update={"fallback_model": None})
+    assert OpenRouterProvider(routes=routes, client=FakeClient()).fallback("teacher") is None
 
 
 def test_client_has_no_sdk_retries():

@@ -6,8 +6,9 @@ Usage::
         [--persona ID,ID...]
     uv run python -m english_tutor.evals.run_eval report RUN_DIR [--baseline RUN_DIR]
 
-``run`` sends every case through ``TeacherService`` with the configured teacher model
-(``ENGLISH_TUTOR_TEACHER_MODEL``) and no fallback, so results belong to that model alone.
+``run`` sends every case through ``TeacherService`` with the configured teacher model and provider
+(``ENGLISH_TUTOR_TEACHER_MODEL``, ``_PROVIDER``) and no fallback, so results belong to that model
+alone.
 ``--repeat N`` runs every case N times: one run per case is noisy, so the report gives each
 case's pass rate. ``--persona`` runs every case with each listed teacher (result ids like
 ``fc-past-tense@thu``). It writes to the run directory (default ``eval_runs/<timestamp>``):
@@ -155,6 +156,7 @@ async def run_case(
             result.terminal, result.terminal_args = event.tool, event.args
         elif isinstance(event, TurnEnd):
             result.flags, result.ttft_ms = event.guard_flags, event.ttft_ms
+            result.provider = event.provider
             result.dropped_samples = event.dropped_samples
         elif isinstance(event, TurnFailed):
             result.failed = event.reason
@@ -284,7 +286,7 @@ def render_report(
     repeat = max((t for _, t in rates.values()), default=1)
     ttfts = [r.ttft_ms for r in results if r.ttft_ms is not None]
     unreviewed = sum(not r.reviewed for r in results)
-    models = sorted({r.model for r in results})
+    models = sorted({f"{r.model} via {r.provider}" if r.provider else r.model for r in results})
     versions = sorted({r.prompt_version for r in results})
     out = [
         f"# Teacher eval: {name}",
