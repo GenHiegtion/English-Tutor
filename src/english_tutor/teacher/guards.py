@@ -36,7 +36,9 @@ _PERSONAL_INFO_RE = re.compile(
 )
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|“[^”]*”|'[^']*'|‘[^’]*’")
 _COMPOUND_RE = re.compile(
-    r"bạn bè|bạn học|bạn cùng lớp|bạn thân|bạn trai|bạn gái|người bạn|kết bạn|chúng tôi", re.I
+    r"bạn bè|bạn học|bạn cùng lớp|bạn thân|bạn trai|bạn gái|người bạn|kết bạn|chúng tôi"
+    r"|bạn (?:mèo|chó|cún|thỏ|gấu|cá|chim)",  # children call pets "bạn mèo"
+    re.I,
 )
 _SENTENCE_END_RE = re.compile(r"[.!?…]+(\s|$)")
 _ENDS_SENTENCE_RE = re.compile(r"[.!?…]+[\"'”’)»]*\s*$")
@@ -218,14 +220,26 @@ def _overshoots_level(
     for seg in segments:
         if seg.lang != "en" or seg.protected:
             continue
-        for part in _SENTENCE_END_RE.split(seg.text):
-            if not part or part.isspace() or is_echo(part, learner_words):
+        for part in _sentence_parts(seg.text):
+            if is_echo(part, learner_words):
                 continue
             if count_words(part) > limit:
                 return True
             if wordlist and wordlist.unknown_share(part, cefr, exempt) > MAX_UNKNOWN_SHARE:
                 return True
     return False
+
+
+def _sentence_parts(text: str) -> list[str]:
+    """Sentences of a text; a quoted sentence counts apart from its lead-in ("You can say: ...")."""
+    parts: list[str] = []
+    for sentence in _SENTENCE_END_RE.split(text):
+        quoted = _QUOTED_RE.findall(sentence)
+        rest = _QUOTED_RE.sub(" ", sentence)
+        for part in [*(q[1:-1] for q in quoted), *([rest] if quoted else [sentence])]:
+            if part and not part.isspace() and count_words(part):
+                parts.append(part)
+    return parts
 
 
 def _words(text: str) -> list[str]:
