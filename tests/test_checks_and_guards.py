@@ -4,7 +4,7 @@ from english_tutor.models import Address
 from english_tutor.teacher import guards
 from english_tutor.teacher.context import LearnerInput
 from english_tutor.teacher.input_checks import check_input
-from english_tutor.teacher.parser import Segment
+from english_tutor.teacher.parser import LangTagParser, Segment
 from english_tutor.teacher.tools import validate_args
 from english_tutor.teacher.wordlist import load_wordlist
 
@@ -105,12 +105,37 @@ def test_too_many_corrections_and_length_and_ratio():
     assert "vi_ratio_off" not in turn_flags([seg("Em nói tốt.")], recent_vi_ratio=55.0)
 
 
+def test_a_long_sentence_cut_by_the_parser_counts_once():
+    parser = LangTagParser()
+    reply = (
+        "<vi>Bạn nói rất tự nhiên, chỉ cần đổi chỗ thành I like this song very much thay cho "
+        "I very like, và thêm to trước listen thành listen to it.</vi>"
+        "<en>I like this song very much.</en><en>I listen to it every day!</en>"
+        "<en>Which song is it?</en>"
+    )
+    segments = parser.feed(reply) + parser.finish()
+    assert len(segments) == 5  # the Vietnamese sentence is cut at a comma
+    assert guards.count_sentences(segments) == 4
+    assert "too_long" not in turn_flags(segments)
+    assert guards.count_sentences([seg("Hot or iced", "en", final=True)]) == 1
+    assert guards.count_sentences([seg("Okay", "en"), seg("Bye.", "en", final=True)]) == 1
+
+
 def test_cefr_overshoot_limits_english_sentence_length():
     long_en = seg("I would really like to order a large cup of coffee with milk today", "en")
     assert "cefr_overshoot" in turn_flags([long_en])
     assert "cefr_overshoot" not in turn_flags([long_en], cefr="C1")
     protected = seg(long_en.text, "en", protected=True)
     assert "cefr_overshoot" not in turn_flags([protected])
+
+
+def test_cefr_overshoot_skips_a_corrected_echo_of_the_learner():
+    learner = "Hello, I am retired teacher and I want learn English for travel"
+    echo = seg("Hello, I am a retired teacher and I want to learn English for travel.", "en")
+    assert "cefr_overshoot" in turn_flags([echo])
+    assert "cefr_overshoot" not in turn_flags([echo], learner_text=learner)
+    own = seg("Which country would you like to visit first when you travel abroad next year?", "en")
+    assert "cefr_overshoot" in turn_flags([echo, own], learner_text=learner)
 
 
 def test_ungrounded_numbers_need_a_source():

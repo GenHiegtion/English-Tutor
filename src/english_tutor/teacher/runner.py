@@ -496,6 +496,7 @@ class TeacherService:
             check_numbers=turn.ctx.mode != "scenario",  # role-play invents prices and times
             wordlist=self.wordlist,
             exempt_words=scenario.targets if scenario else (),
+            learner_text=_learner_line(user_msg) or "",
         )
         if turn.parser.dropped_chars:
             turn.flags.append("dropped_chars")
@@ -709,13 +710,19 @@ def _skip_for_ratio(item: StoredMessage) -> bool:
     return _wrote_vietnamese(item)
 
 
-def _wrote_vietnamese(item: StoredMessage) -> bool:
-    """Whether the learner's line in a user message is mostly Vietnamese."""
+def _learner_line(item: StoredMessage) -> str | None:
+    """What the learner said in a user message, without the prefix; None when it has no line."""
     prefixes = tuple(LEARNER_PREFIX.values())
     for part in item.message.content:
         if isinstance(part, TextPart) and part.text.startswith(prefixes):
-            return guards.looks_vietnamese(part.text.split(":", 1)[1])
-    return False
+            return part.text.split(":", 1)[1]
+    return None
+
+
+def _wrote_vietnamese(item: StoredMessage) -> bool:
+    """Whether the learner's line in a user message is mostly Vietnamese."""
+    line = _learner_line(item)
+    return line is not None and guards.looks_vietnamese(line)
 
 
 def _recent_segments(
