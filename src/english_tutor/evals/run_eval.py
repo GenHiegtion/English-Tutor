@@ -17,7 +17,10 @@ case's pass rate. ``--persona`` runs every case with each listed teacher (result
   written outside the tags, cost, rule checks);
 - ``judge_prompt.md``: instructions and cases for the LLM judge (first run of each case only),
   which writes ``judge_scores.jsonl`` next to it;
-- ``report.md``: metrics, failed cases and, with ``--baseline``, regressions.
+- ``report.md``: metrics, failed cases and, with ``--baseline``, regressions;
+- ``manifest.json``: git commit, teacher model and provider, command line and hashes of the
+  prompts, personas, cases and other inputs (see ``english_tutor.evals.manifest``);
+  ``uncommitted.diff``: changes to the package not in that commit, if any.
 
 ``report`` rebuilds ``report.md`` after the judge has written its scores.
 """
@@ -49,6 +52,15 @@ from english_tutor.evals.judges import (
     build_judge_prompt,
     check_case,
     load_judge_scores,
+)
+from english_tutor.evals.manifest import (
+    MANIFEST,
+    build_manifest,
+    changed_inputs,
+    describe_code,
+    load_manifest,
+    uncommitted_diff,
+    write_manifest,
 )
 from english_tutor.models import LearnerProfile, StoredMessage, TurnRecord
 from english_tutor.providers.base import LLMProvider, Message, TextPart
@@ -388,8 +400,25 @@ def write_report(run_dir: Path, baseline_dir: Path | None) -> str:
         base_results, base_scores = load_run(baseline_dir)
         lines = regressions(results, scores, base_results, base_scores)
     report = render_report(run_dir.name, results, scores, lines)
+    report = _with_manifest(report, run_dir, baseline_dir)
     (run_dir / REPORT).write_text(report, encoding="utf-8")
     return report
+
+
+def _with_manifest(report: str, run_dir: Path, baseline_dir: Path | None) -> str:
+    """Add the code version, and the inputs changed since the baseline, under the header."""
+    manifest = load_manifest(run_dir)
+    if manifest is None:
+        return report
+    lines = [f"- Code: {describe_code(manifest)}"]
+    baseline = load_manifest(baseline_dir) if baseline_dir is not None else None
+    if baseline is not None:
+        changed = changed_inputs(manifest, baseline)
+        lines.append(f"- Changed since baseline: {', '.join(changed) or 'no hashed input'}")
+    elif baseline_dir is not None:
+        lines.append(f"- Changed since baseline: unknown (baseline has no {MANIFEST})")
+    head, sep, rest = report.partition("\n- Cases:")
+    return head + "\n" + "\n".join(lines) + sep + rest if sep else report
 
 
 # ------------------------------------------------------------------------------- CLI
@@ -417,12 +446,19 @@ async def _run(args: argparse.Namespace) -> int:
     if args.repeat < 1:
         print("--repeat must be at least 1", file=sys.stderr)
         return 2
-    run_dir = args.out or RUNS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
+    started = datetime.now().astimezone()
+    run_dir = args.out or RUNS_DIR / started.strftime("%Y%m%d-%H%M%S")
     print(f"running {len(cases)} cases × {args.repeat} -> {run_dir}", file=sys.stderr)
-    results = await run_cases(
-        cases, OpenRouterProvider(), concurrency=args.concurrency, repeat=args.repeat
-    )
+    provider = OpenRouterProvider()
+    results = await run_cases(cases, provider, concurrency=args.concurrency, repeat=args.repeat)
     write_run(run_dir, cases, results)
+    manifest = build_manifest(
+        argv=sys.argv[1:],
+        provider=provider,
+        started_at=started,
+        finished_at=datetime.now().astimezone(),
+    )
+    write_manifest(run_dir, manifest, uncommitted_diff())
     print(_summary(write_report(run_dir, args.baseline)))
     print(f"\nJudge next: {run_dir / JUDGE_PROMPT} -> {run_dir / JUDGE_SCORES}")
     return 0
