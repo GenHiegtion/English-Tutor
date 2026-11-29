@@ -22,6 +22,9 @@ VI_RATIO_TOLERANCE = 20  # percentage points
 HOTLINES = frozenset({111.0, 113.0, 114.0, 115.0})
 MAX_SENTENCES = 4
 MAX_MISTAKES_PER_TURN = 2
+# An English sentence whose words mostly come from the learner's message is an echo (often a
+# corrected version of it): its length is the learner's, not the teacher's.
+ECHO_WORD_SHARE = 0.75
 
 _MARKDOWN_RE = re.compile(r"\*\*|__|`|^\s*#+\s|^\s*[-*•]\s", re.M)
 _EMOJI_RE = re.compile("[\U0001f300-\U0001faff☀-➿\U0001f000-\U0001f2ff️‍]", re.UNICODE)
@@ -36,6 +39,7 @@ _COMPOUND_RE = re.compile(
     r"bạn bè|bạn học|bạn cùng lớp|bạn thân|bạn trai|bạn gái|người bạn|kết bạn|chúng tôi", re.I
 )
 _SENTENCE_END_RE = re.compile(r"[.!?…]+(\s|$)")
+_ENDS_SENTENCE_RE = re.compile(r"[.!?…]+[\"'”’)»]*\s*$")
 _WORD_RE = re.compile(r"[^\W\d_]+")
 # Vietnamese written without diacritics; none of these is a common English word.
 _PLAIN_VIETNAMESE = (
@@ -140,11 +144,13 @@ def check_turn(
     check_numbers: bool = True,
     wordlist: CefrWordlist | None = None,
     exempt_words: Iterable[str] = (),
+    learner_text: str = "",
 ) -> list[str]:
     """Flag-only checks; they never change what the learner already received.
 
     ``grounding`` holds the texts a number may come from (learner messages, tool results,
     scenario data). ``check_numbers`` is off where inventing details is the point (role-play).
+    ``learner_text`` is the learner's line: sentences echoing it skip the CEFR check.
     """
     flags: list[str] = []
 
@@ -158,8 +164,7 @@ def check_turn(
     if mistakes_recorded > MAX_MISTAKES_PER_TURN:
         flags.append("too_many_corrections")
 
-    sentences = sum(len(_SENTENCE_END_RE.findall(s.text)) or 1 for s in segments)
-    if sentences > MAX_SENTENCES:
+    if count_sentences(segments) > MAX_SENTENCES:
         flags.append("too_long")
 
     if (
@@ -168,7 +173,7 @@ def check_turn(
     ):
         flags.append("vi_ratio_off")
 
-    if _overshoots_level(segments, cefr, wordlist, exempt_words):
+    if _overshoots_level(segments, cefr, wordlist, exempt_words, learner_text):
         flags.append("cefr_overshoot")
 
     if check_numbers and ungrounded_numbers(segments, grounding):
@@ -179,28 +184,60 @@ def check_turn(
     return flags
 
 
+def count_sentences(segments: list[Segment]) -> int:
+    """Sentences in a turn, both languages; text without end punctuation counts as one.
+
+    The parser cuts a long sentence at a comma into pieces that are not ``final``: such a piece
+    is part of the sentence that the next segment ends, so it adds nothing on its own.
+    """
+    total = 0
+    for i, seg in enumerate(segments):
+        total += len(_SENTENCE_END_RE.findall(seg.text))
+        unfinished = not _ENDS_SENTENCE_RE.search(seg.text)
+        cut_mid_sentence = not seg.final and i + 1 < len(segments)
+        total += unfinished and not cut_mid_sentence
+    return total
+
+
 def _overshoots_level(
     segments: list[Segment],
     cefr: CefrLevel,
     wordlist: CefrWordlist | None,
     exempt_words: Iterable[str],
+    learner_text: str = "",
 ) -> bool:
-    """An English sentence is too long for the level, or uses too many words above it."""
+    """An English sentence is too long for the level, or uses too many words above it.
+
+    Sentences that echo the learner's own line are left out.
+    """
     limit = MAX_WORDS_PER_SENTENCE[cefr]
     if limit is None:
         return False
     exempt = frozenset(w.lower() for phrase in exempt_words for w in phrase.split())
+    learner_words = frozenset(_words(learner_text))
     for seg in segments:
         if seg.lang != "en" or seg.protected:
             continue
         for part in _SENTENCE_END_RE.split(seg.text):
-            if not part or part.isspace():
+            if not part or part.isspace() or is_echo(part, learner_words):
                 continue
             if count_words(part) > limit:
                 return True
             if wordlist and wordlist.unknown_share(part, cefr, exempt) > MAX_UNKNOWN_SHARE:
                 return True
     return False
+
+
+def _words(text: str) -> list[str]:
+    return _WORD_RE.findall(_nfc(text).lower())
+
+
+def is_echo(sentence: str, learner_words: frozenset[str]) -> bool:
+    """Whether most words of ``sentence`` come from the learner's message."""
+    words = _words(sentence)
+    if not words or not learner_words:
+        return False
+    return sum(w in learner_words for w in words) / len(words) >= ECHO_WORD_SHARE
 
 
 def _number_values(text: str) -> set[float]:

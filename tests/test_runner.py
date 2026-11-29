@@ -332,6 +332,19 @@ async def test_numbers_are_grounded_in_free_chat_but_not_checked_in_scenario(sto
     assert "ungrounded_number" not in events[-1].guard_flags
 
 
+async def test_echoing_the_learner_corrected_is_not_a_cefr_overshoot(stores):
+    _, _, learners = stores
+    learners.put(LearnerProfile(user_id="u1", cefr="A2"))  # at most 12 words per sentence
+    echo = "<en>Hello, I am a retired teacher and I want to learn English for travel.</en>"
+    service = make_service(stores, FakeProvider([reply(echo)]))
+    await service.open_session(
+        session_id="fc", user_id="u1", channel="text", mode="free_chat", persona_id="minh"
+    )
+    learner = "Hello, I am retired teacher and I want learn English for travel"
+    events = await collect(service, turn_ctx("t1", learner, session_id="fc", mode="free_chat"))
+    assert "cefr_overshoot" not in events[-1].guard_flags
+
+
 async def test_turns_answering_a_vietnamese_question_do_not_count_for_the_vi_ratio(
     stores, scenario
 ):
