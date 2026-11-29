@@ -95,6 +95,7 @@ def test_address_mismatch_ignores_quotes_and_compounds():
     assert "address_mismatch" not in turn_flags([seg("Em nói với bạn bè nhé")])
     assert "address_mismatch" not in turn_flags([seg("Em hãy nói với một người bạn nhé")])
     assert "address_mismatch" not in turn_flags([seg("Em nói rất tốt")])
+    assert "address_mismatch" not in turn_flags([seg("Em có một bạn mèo tên Mimi, dễ thương quá!")])
 
 
 def test_too_many_corrections_and_length_and_ratio():
@@ -136,6 +137,18 @@ def test_cefr_overshoot_skips_a_corrected_echo_of_the_learner():
     assert "cefr_overshoot" not in turn_flags([echo], learner_text=learner)
     own = seg("Which country would you like to visit first when you travel abroad next year?", "en")
     assert "cefr_overshoot" in turn_flags([echo, own], learner_text=learner)
+
+
+def test_cefr_overshoot_counts_a_quoted_model_sentence_apart_from_its_lead_in():
+    quoted = (
+        'For example, you can say: "I sometimes take on too much work, so now I plan my tasks."'
+    )
+    assert "cefr_overshoot" not in turn_flags([seg(quoted, "en")], cefr="B1")
+    long_quote = (
+        'You can say: "I usually take on far too much work at the office, '
+        'so these days I carefully plan every single task."'
+    )
+    assert "cefr_overshoot" in turn_flags([seg(long_quote, "en")], cefr="B1")
 
 
 def test_ungrounded_numbers_need_a_source():
