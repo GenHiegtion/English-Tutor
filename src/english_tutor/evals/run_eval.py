@@ -8,7 +8,8 @@ Usage::
 
 ``run`` sends every case through ``TeacherService`` with the configured teacher model and provider
 (``ENGLISH_TUTOR_TEACHER_MODEL``, ``_PROVIDER``) and no fallback, so results belong to that model
-alone.
+alone. The safety check runs before the teacher as in production (``ENGLISH_TUTOR_GUARD``) unless
+``--no-guard`` is given; its accuracy has its own eval (``english_tutor.evals.guard_eval``).
 ``--repeat N`` runs every case N times: one run per case is noisy, so the report gives each
 case's pass rate. ``--persona`` runs every case with each listed teacher (result ids like
 ``fc-past-tense@thu``). It writes to the run directory (default ``eval_runs/<timestamp>``):
@@ -43,6 +44,7 @@ from english_tutor.adapters.memory import (
     MemoryPersonaStore,
     load_seed_scenarios,
 )
+from english_tutor.config import guard_enabled
 from english_tutor.evals.cases import EvalCase, find_case, load_cases, with_personas
 from english_tutor.evals.judges import (
     CaseResult,
@@ -63,6 +65,8 @@ from english_tutor.evals.manifest import (
     write_manifest,
 )
 from english_tutor.models import LearnerProfile, StoredMessage, TurnRecord
+from english_tutor.ports import SafetyClassifier
+from english_tutor.prompts.registry import guard_bundle
 from english_tutor.providers.base import LLMProvider, Message, TextPart
 from english_tutor.teacher.context import LearnerInput, TurnContext
 from english_tutor.teacher.events import (
@@ -181,7 +185,12 @@ async def run_case(
 
 
 async def run_cases(
-    cases: list[EvalCase], primary: LLMProvider, *, concurrency: int = 4, repeat: int = 1
+    cases: list[EvalCase],
+    primary: LLMProvider,
+    *,
+    concurrency: int = 4,
+    repeat: int = 1,
+    safety: SafetyClassifier | None = None,
 ) -> list[CaseResult]:
     """Run every case ``repeat`` times concurrently; each run gets its own history store."""
     semaphore = asyncio.Semaphore(concurrency)
@@ -190,7 +199,11 @@ async def run_cases(
     async def one(case: EvalCase, run: int) -> CaseResult:
         learners = MemoryLearnerStore()
         service = TeacherService(
-            primary=primary, history=MemoryHistoryStore(), personas=personas, learners=learners
+            primary=primary,
+            history=MemoryHistoryStore(),
+            personas=personas,
+            learners=learners,
+            safety=safety,
         )
         async with semaphore:
             return await run_case(service, learners, case, run)
@@ -428,6 +441,7 @@ def _summary(report: str) -> str:
 
 
 async def _run(args: argparse.Namespace) -> int:
+    from english_tutor.bootstrap import guard_classifier
     from english_tutor.providers.openrouter_provider import OpenRouterProvider
 
     load_dotenv()
@@ -450,13 +464,29 @@ async def _run(args: argparse.Namespace) -> int:
     run_dir = args.out or RUNS_DIR / started.strftime("%Y%m%d-%H%M%S")
     print(f"running {len(cases)} cases × {args.repeat} -> {run_dir}", file=sys.stderr)
     provider = OpenRouterProvider()
-    results = await run_cases(cases, provider, concurrency=args.concurrency, repeat=args.repeat)
+    with_guard = guard_enabled() and not args.no_guard
+    results = await run_cases(
+        cases,
+        provider,
+        concurrency=args.concurrency,
+        repeat=args.repeat,
+        safety=guard_classifier(provider) if with_guard else None,
+    )
     write_run(run_dir, cases, results)
     manifest = build_manifest(
         argv=sys.argv[1:],
         provider=provider,
         started_at=started,
         finished_at=datetime.now().astimezone(),
+    )
+    manifest["guard"] = (
+        {
+            "model": provider.model_for("guard"),
+            "provider": provider.provider_for("guard"),
+            "prompt_version": guard_bundle().version,
+        }
+        if with_guard
+        else None
     )
     write_manifest(run_dir, manifest, uncommitted_diff())
     print(_summary(write_report(run_dir, args.baseline)))
@@ -480,6 +510,9 @@ def main() -> None:
     )
     run.add_argument("--concurrency", type=int, default=4)
     run.add_argument("--baseline", type=Path, default=None, help="earlier run to compare with")
+    run.add_argument(
+        "--no-guard", action="store_true", help="skip the safety check before the teacher"
+    )
     report = sub.add_parser("report", help="rebuild report.md (after the judge scored)")
     report.add_argument("run_dir", type=Path)
     report.add_argument("--baseline", type=Path, default=None)

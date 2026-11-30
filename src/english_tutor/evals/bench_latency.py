@@ -1,6 +1,6 @@
 """Measure teacher latency and cost from this machine, through the real teacher pipeline.
 
-Usage: uv run python -m english_tutor.evals.bench_latency [n] [model[@provider] ...]
+Usage: uv run python -m english_tutor.evals.bench_latency [--guard] [n] [model[@provider] ...]
 
 ``model@provider`` pins the OpenRouter provider (e.g. ``anthropic/claude-haiku-5.5@google-vertex``);
 a bare ``anthropic/`` model goes to Anthropic.
@@ -8,8 +8,11 @@ a bare ``anthropic/`` model goes to Anthropic.
 Each model gets its own ``free_chat`` session with the real prompt, tools and history, and no
 fallback, so the numbers belong to that model alone. Reported per model:
 
-- TTFT: request sent to the first token.
+- TTFT: teacher call started to the first token let through. With ``--guard`` the safety check
+  runs next to the teacher, as in production, and the answer is held until its verdict, so this
+  is the slower of the two.
 - first segment: request sent to the first ``OutputSegment`` (what the learner waits for).
+- guard: time of the safety check alone (``--guard`` only).
 - total: request sent to ``TurnEnd``.
 - cache_read: tokens read from the prompt cache per turn.
 - cost: sum of the usage rows of the session (OpenRouter's reported cost when available).
@@ -26,6 +29,7 @@ import uuid
 from dotenv import load_dotenv
 
 from english_tutor.adapters.memory import MemoryHistoryStore, MemoryLearnerStore, MemoryPersonaStore
+from english_tutor.bootstrap import guard_classifier
 from english_tutor.models import LearnerProfile
 from english_tutor.providers.openrouter_provider import OpenRouterProvider
 from english_tutor.teacher.context import LearnerInput, TurnContext
@@ -51,21 +55,23 @@ def _pct(values: list[float], q: int) -> float:
     return statistics.quantiles(values, n=10)[q - 1] if len(values) >= 2 else values[0]
 
 
-async def bench(target: str, n: int) -> None:
+async def bench(target: str, n: int, *, guard: bool = False) -> None:
     model, _, provider = target.partition("@")
     learners = MemoryLearnerStore([LearnerProfile(user_id="bench", cefr="A2", age_band="adult")])
     history = MemoryHistoryStore()
+    openrouter = OpenRouterProvider()
     service = TeacherService(
-        primary=OpenRouterProvider().with_model(model, provider or None),
+        primary=openrouter.with_model(model, provider or None),
         history=history,
         personas=MemoryPersonaStore.from_seed(),
         learners=learners,
+        safety=guard_classifier(openrouter) if guard else None,
     )
     sid = f"bench-{uuid.uuid4().hex[:8]}"
     await service.open_session(
         session_id=sid, user_id="bench", channel="text", mode="free_chat", persona_id="lan"
     )
-    ttfts, firsts, totals, reads, errors = [], [], [], [], 0
+    ttfts, firsts, totals, reads, guards, errors = [], [], [], [], [], 0
     for i in range(n):
         turn_id = uuid.uuid4().hex[:10]
         ctx = TurnContext(
@@ -89,6 +95,8 @@ async def bench(target: str, n: int) -> None:
                 firsts.append(first)
                 totals.append((time.perf_counter() - started) * 1000)
                 reads.append(event.cache_read_tokens)
+                if event.guard_ms is not None:
+                    guards.append(event.guard_ms)
             elif isinstance(event, TurnFailed):
                 errors += 1
     cost = sum(
@@ -100,12 +108,20 @@ async def bench(target: str, n: int) -> None:
     if not ttfts:
         print(f"{target}: no results ({errors} failed turns)")
         return
+    label = f"{target} + guard" if guard else target
+    guard_line = ""
+    if guards:
+        guard_line = (
+            f"  guard         median={statistics.median(guards):.0f}ms "
+            f"p90={_pct(guards, 9):.0f}ms max={max(guards):.0f}ms\n"
+        )
     print(
-        f"{target}: n={len(ttfts)} failed={errors}\n"
+        f"{label}: n={len(ttfts)} failed={errors}\n"
         f"  TTFT          median={statistics.median(ttfts):.0f}ms p90={_pct(ttfts, 9):.0f}ms "
         f"max={max(ttfts):.0f}ms\n"
         f"  first segment median={statistics.median(firsts):.0f}ms p90={_pct(firsts, 9):.0f}ms\n"
         f"  total         median={statistics.median(totals):.0f}ms\n"
+        f"{guard_line}"
         f"  cache_read    median={statistics.median(reads):.0f} tokens\n"
         f"  cost          ${cost:.5f} total, ${cost / len(ttfts):.5f} per turn"
     )
@@ -113,10 +129,13 @@ async def bench(target: str, n: int) -> None:
 
 async def main() -> None:
     load_dotenv()
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 20
-    models = sys.argv[2:] or MODELS
+    args = sys.argv[1:]
+    guard = "--guard" in args
+    args = [a for a in args if a != "--guard"]
+    n = int(args[0]) if args else 20
+    models = args[1:] or MODELS
     for model in models:
-        await bench(model, n)
+        await bench(model, n, guard=guard)
 
 
 if __name__ == "__main__":

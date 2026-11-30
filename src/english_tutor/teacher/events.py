@@ -61,6 +61,9 @@ class TurnEnd(BaseModel):
     guard_flags: list[str]
     provider: str
     fallback_used: bool
+    # time the safety check of the learner's message took (it runs before the teacher); None
+    # when the message was not screened
+    guard_ms: int | None = None
 
 
 class TurnFailed(BaseModel):

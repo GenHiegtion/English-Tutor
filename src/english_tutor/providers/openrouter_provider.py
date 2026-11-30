@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,7 @@ from english_tutor.providers.base import (
     LLMEvent,
     LLMRequest,
     Message,
+    ProviderCallError,
     ProviderError,
     Stop,
     TextDelta,
@@ -72,6 +74,29 @@ def build_messages(messages: list[Message]) -> list[dict]:
     return out
 
 
+_MODERATION_WORDS = re.compile(r"flagged|moderation", re.IGNORECASE)
+
+
+def moderation_reasons(body: object, message: str = "") -> list[str] | None:
+    """The flagged categories of an OpenRouter moderation refusal; None for any other 403.
+
+    A refusal is known by its metadata or by its wording, so that an unexpected body shape
+    still keeps the learner's words out of the logs.
+
+    The body looks like ``{"error": {"code": 403, "message": ..., "metadata": {"reasons": [...],
+    "flagged_input": ...}}}``; the SDK may hand over the outer or the inner object.
+    """
+    error = body.get("error", body) if isinstance(body, dict) else {}
+    error = error if isinstance(error, dict) else {}
+    metadata = error.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    text = f"{error.get('message', '')} {message}"
+    if not ("reasons" in metadata or "flagged_input" in metadata or _MODERATION_WORDS.search(text)):
+        return None
+    reasons = metadata.get("reasons")
+    return [str(r) for r in reasons] if isinstance(reasons, list) else []
+
+
 def map_error(exc: Exception) -> ProviderError:
     if isinstance(exc, anthropic.APITimeoutError):
         return ProviderError(kind="timeout", retryable=True, message=str(exc))
@@ -81,6 +106,16 @@ def map_error(exc: Exception) -> ProviderError:
             return ProviderError(kind="rate_limit", status=s, retryable=True, message=str(exc))
         if s == 402:
             return ProviderError(kind="credit", status=s, retryable=False, message=str(exc))
+        if s == 403 and (reasons := moderation_reasons(exc.body, exc.message)) is not None:
+            # The raw message and body quote the flagged input (the learner's words): keep
+            # only the categories, so they never reach the logs.
+            return ProviderError(
+                kind="moderation",
+                status=s,
+                retryable=False,
+                message=f"input flagged by moderation: {', '.join(reasons) or 'unknown'}",
+                reasons=reasons,
+            )
         if s in (401, 403):
             return ProviderError(kind="auth", status=s, retryable=False, message=str(exc))
         if s >= 500 or s in (408, 409):
@@ -246,16 +281,28 @@ class OpenRouterProvider:
 
     # ------------------------------------------------------------ structured JSON
     async def complete_json(self, req: LLMRequest) -> tuple[dict, UsageReport]:
+        """One structured reply; raises ``ProviderCallError`` when the call or its JSON fails."""
         if req.json_schema is None:
             raise ValueError("complete_json requires json_schema")
         params = self.build_params(req)
-        msg = await self.client.messages.create(**params)
+        try:
+            msg = await self.client.messages.create(**params)
+        except Exception as exc:
+            raise ProviderCallError(self._error(params["model"], req, exc)) from exc
         text = "".join(b.text for b in msg.content if b.type == "text")
         extra = getattr(msg, "model_extra", None) or {}
         report = _usage_report(
             params["model"], msg.usage, extra.get("provider") or "anthropic", _cost(msg.usage)
         )
-        return json.loads(text), report
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            error = ProviderError(kind="bad_request", retryable=False, message="reply is not JSON")
+            raise ProviderCallError(error) from exc
+        if not isinstance(data, dict):
+            error = ProviderError(kind="bad_request", retryable=False, message="not a JSON object")
+            raise ProviderCallError(error)
+        return data, report
 
 
 def _loads(raw: str) -> dict:

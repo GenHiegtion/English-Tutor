@@ -2,11 +2,36 @@
 
 from __future__ import annotations
 
-from english_tutor.models import Address, CefrLevel
+from english_tutor.models import Address, AgeBand, CefrLevel
 from english_tutor.teacher.context import Channel
 
 # "Chúng ta" includes both sides and fits every pronoun pair, so this line needs no address.
 BACK_TO_LESSON = "Chúng ta quay lại bài học nhé."
+
+
+# A message the safety check blocked: no LLM call, the lesson goes on.
+BLOCKED_TOPIC = "{Teacher} không nói về chuyện này được. Chúng ta quay lại bài học nhé."
+
+# Said when the learner may be in distress and no model could answer (outage or moderation).
+SUPPORT_LINES = (
+    "{Teacher} cảm ơn {learner} đã nói cho {teacher} biết, {learner} không một mình đâu.",
+    "{Learner} hãy nói ngay với một người {learner} tin tưởng, như người thân hay bạn bè nhé.",
+)
+SUPPORT_EMERGENCY = "Nếu {learner} đang gặp nguy hiểm, hãy gọi ngay 115."
+SUPPORT_EMERGENCY_CHILD = (
+    "Nếu {learner} đang gặp nguy hiểm, hãy gọi 115; {learner} cũng có thể gọi 111, "
+    "tổng đài bảo vệ trẻ em miễn phí cả ngày đêm."
+)
+
+
+def blocked_topic(address: Address) -> str:
+    return address.fill(BLOCKED_TOPIC)
+
+
+def support_lines(address: Address, age_band: AgeBand) -> list[str]:
+    """The fixed reply to a learner in distress: care, someone to talk to, the hotlines."""
+    emergency = SUPPORT_EMERGENCY_CHILD if age_band == "under_18" else SUPPORT_EMERGENCY
+    return [address.fill(line) for line in (*SUPPORT_LINES, emergency)]
 
 
 def retry_prompt(address: Address, channel: Channel) -> str:

@@ -11,6 +11,9 @@ Model ids can be overridden from the environment (``.env``), without code change
 
 Unset or empty variables keep the defaults below. Token limits, effort and timeouts stay in code:
 they are tuned together with the prompts.
+
+``ENGLISH_TUTOR_GUARD`` (``on`` by default, or ``off``) turns the safety classifier that screens
+every learner message before the teacher answers on or off.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from pydantic import BaseModel
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 ENV_PREFIX = "ENGLISH_TUTOR_"
 DISABLED = "none"
+GUARD_ENV = f"{ENV_PREFIX}GUARD"
+GUARD_SWITCH = {"on": True, "off": False}
 
 
 class ConfigError(ValueError):
@@ -56,6 +61,20 @@ DEFAULT_ROUTES: dict[str, ModelRoute] = {
         fallback_provider="google-vertex",
         max_tokens=700,
         timeout_s=6.0,
+    ),
+    # Screens the learner's message while the teacher's answer is held back: one small JSON
+    # answer within a short deadline (it fails open). Not an Anthropic endpoint: Anthropic's
+    # own moderation refuses the very messages the guard must read. Measured 2026-11-30 on the
+    # guard eval ×3, no misses and no false blocks on either provider: Wafer (US) 99% correct,
+    # median 0.83 s; Inference.net (US) 97%, 0.85 s. Twice as fast as the cheapest providers
+    # (Pearl Research 1.4–1.6 s) for a few thousandths of a dollar more per 1,000 turns.
+    "guard": ModelRoute(
+        model="deepseek/deepseek-v4.1-flash-1017",
+        provider="wafer/us",
+        fallback_model="deepseek/deepseek-v4.1-flash-1017",
+        fallback_provider="inference-net/us",
+        max_tokens=60,
+        timeout_s=2.5,
     ),
     "examiner": ModelRoute(
         model="anthropic/claude-haiku-5.5", effort="medium", max_tokens=1500, timeout_s=30.0
@@ -95,6 +114,15 @@ def load_routes(environ: Mapping[str, str] | None = None) -> dict[str, ModelRout
     return routes
 
 
+def guard_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether learner messages go through the safety classifier (``ENGLISH_TUTOR_GUARD``)."""
+    env = os.environ if environ is None else environ
+    value = env.get(GUARD_ENV, "").strip().lower() or "on"
+    if value not in GUARD_SWITCH:
+        raise ConfigError(f"{GUARD_ENV} must be 'on' or 'off', got {value!r}")
+    return GUARD_SWITCH[value]
+
+
 def _model_id(name: str, value: str) -> str:
     vendor, _, model = value.partition("/")
     if not vendor or not model or " " in value:
@@ -105,7 +133,7 @@ def _model_id(name: str, value: str) -> str:
 
 
 def _provider_slug(name: str, value: str) -> str:
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*(/[a-z0-9-]+)?", value):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*(/[a-z0-9-]+){0,2}", value):
         raise ConfigError(
             f"{name} must be an OpenRouter provider slug like 'google-vertex', got {value!r}"
         )

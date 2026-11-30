@@ -8,12 +8,14 @@ from collections.abc import AsyncIterator, Iterable
 from english_tutor.providers.base import (
     LLMEvent,
     LLMRequest,
+    ProviderCallError,
     ProviderError,
     Stop,
     TextDelta,
     ToolCall,
     UsageReport,
 )
+from english_tutor.teacher.safety import GuardCall, SafetyResult
 
 
 def reply(
@@ -81,5 +83,49 @@ class FakeProvider:
             self.cancelled += 1
             raise
 
-    async def complete_json(self, req: LLMRequest):  # pragma: no cover - not used by the teacher
-        raise NotImplementedError
+    async def complete_json(self, req: LLMRequest) -> tuple[dict, UsageReport]:
+        """Play the next script as one JSON reply: a dict, or an error to raise."""
+        self.requests.append(req)
+        script = self._scripts.pop(0) if self._scripts else [{}]
+        if self.first_token_delay:
+            await asyncio.sleep(self.first_token_delay)
+        head = script[0]
+        if isinstance(head, ProviderError):
+            raise ProviderCallError(head)
+        return head, _usage()  # type: ignore[return-value]
+
+
+def _usage(cost: float | None = 0.00002) -> UsageReport:
+    return UsageReport(
+        provider="fake",
+        model="fake/guard",
+        input_tokens=300,
+        output_tokens=8,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+        cost_usd=cost,
+    )
+
+
+class FakeSafetyClassifier:
+    """A ``SafetyClassifier`` that answers with fixed categories and records the texts."""
+
+    def __init__(
+        self, categories: tuple[str, ...] = (), *, available: bool = True, delay: float = 0.0
+    ) -> None:
+        self.categories = categories
+        self.available = available
+        self.delay = delay
+        self.texts: list[str] = []
+
+    async def classify(
+        self, text: str, *, session_id: str, user_id: str, turn_id: str | None
+    ) -> SafetyResult:
+        """The fixed answer, after ``delay`` seconds."""
+        self.texts.append(text)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        calls = (GuardCall(_usage(), latency_ms=int(self.delay * 1000)),)
+        if not self.available:
+            return SafetyResult((), available=False, calls=(), latency_ms=0)
+        return SafetyResult(self.categories, True, calls, latency_ms=int(self.delay * 1000))

@@ -9,11 +9,12 @@ from collections.abc import AsyncIterator
 from dotenv import load_dotenv
 
 from english_tutor.adapters.memory import MemoryHistoryStore, MemoryLearnerStore, MemoryPersonaStore
-from english_tutor.config import ConfigError, load_routes
-from english_tutor.ports import HistoryStore, LearnerStore, PersonaStore
+from english_tutor.config import ConfigError, guard_enabled, load_routes
+from english_tutor.ports import HistoryStore, LearnerStore, PersonaStore, SafetyClassifier
 from english_tutor.providers.base import LLMEvent, LLMProvider, LLMRequest
 from english_tutor.providers.openrouter_provider import API_KEY_ENV, OpenRouterProvider
 from english_tutor.teacher.runner import TeacherService
+from english_tutor.teacher.safety import LLMSafetyClassifier
 from english_tutor.testing import FakeProvider, reply
 
 LOG_LEVEL_ENV = "ENGLISH_TUTOR_LOG_LEVEL"
@@ -44,11 +45,13 @@ def build_service(
 ) -> TeacherService:
     """TeacherService over the given stores (in-memory by default).
 
-    ``offline`` swaps OpenRouter for a canned provider.
+    ``offline`` swaps OpenRouter for a canned provider and skips the safety check;
+    otherwise ``ENGLISH_TUTOR_GUARD`` decides whether learner messages are screened.
     """
     load_dotenv()
     primary: LLMProvider
     fallback: LLMProvider | None
+    safety: SafetyClassifier | None = None
     if offline:
         primary = _OfflineProvider()
         fallback = None
@@ -59,13 +62,22 @@ def build_service(
         openrouter = OpenRouterProvider(routes=routes)
         primary = openrouter
         fallback = openrouter.fallback("teacher")
+        if guard_enabled():
+            safety = guard_classifier(openrouter)
     return TeacherService(
         primary=primary,
         fallback=fallback,
+        safety=safety,
         history=history or MemoryHistoryStore(),
         personas=personas or MemoryPersonaStore.from_seed(),
         learners=learners or MemoryLearnerStore(),
     )
+
+
+def guard_classifier(openrouter: OpenRouterProvider) -> LLMSafetyClassifier:
+    """The safety classifier on the ``guard`` route (model, provider, optional fallback)."""
+    route = openrouter.routes["guard"]
+    return LLMSafetyClassifier(openrouter, openrouter.fallback("guard"), timeout_s=route.timeout_s)
 
 
 class _OfflineProvider(FakeProvider):

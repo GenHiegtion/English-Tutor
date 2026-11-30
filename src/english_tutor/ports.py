@@ -19,6 +19,7 @@ from english_tutor.models import (
     TurnRecord,
 )
 from english_tutor.teacher.context import ScenarioRef
+from english_tutor.teacher.safety import SafetyResult
 
 
 class HistoryStore(Protocol):
@@ -61,3 +62,13 @@ class ScenarioStore(Protocol):
 
     async def get_scenario(self, scenario_id: str) -> ScenarioRef | None:
         """An active scenario, or None."""
+
+
+class SafetyClassifier(Protocol):
+    async def classify(
+        self, text: str, *, session_id: str, user_id: str, turn_id: str | None
+    ) -> SafetyResult:
+        """Safety categories of one learner message.
+
+        Fails open: on errors or timeouts it returns ``available=False`` instead of raising.
+        """

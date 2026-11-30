@@ -21,7 +21,7 @@ def stores():
     return MemoryHistoryStore(), MemoryPersonaStore.from_seed(), MemoryLearnerStore()
 
 
-def make_service(stores, primary, fallback=None, **cfg):
+def make_service(stores, primary, fallback=None, *, safety=None, **cfg):
     history, personas, learners = stores
     return TeacherService(
         primary=primary,
@@ -30,6 +30,7 @@ def make_service(stores, primary, fallback=None, **cfg):
         personas=personas,
         learners=learners,
         config=TeacherConfig(**cfg) if cfg else None,
+        safety=safety,
     )
 
 

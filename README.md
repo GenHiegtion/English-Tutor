@@ -40,9 +40,10 @@ development only (`--offline` also skips OpenRouter).
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | yes, except `--offline` | OpenRouter key for every LLM call |
-| `ENGLISH_TUTOR_<ROLE>_MODEL` | no | override the primary model of a role (`TEACHER`, `EXAMINER`, `REPORTER`, `WRITER`) |
+| `ENGLISH_TUTOR_<ROLE>_MODEL` | no | override the primary model of a role (`TEACHER`, `GUARD`, `EXAMINER`, `REPORTER`, `WRITER`) |
 | `ENGLISH_TUTOR_<ROLE>_FALLBACK_MODEL` | no | override the hedged fallback; `none` disables it |
 | `ENGLISH_TUTOR_<ROLE>_PROVIDER` / `_FALLBACK_PROVIDER` | no | OpenRouter provider slug serving that model (`anthropic`, `google-vertex`, `amazon-bedrock`...); setting a model without its provider clears the default one |
+| `ENGLISH_TUTOR_GUARD` | no | `on` (default) or `off`: the safety check of every learner message (see "Safety check") |
 | `ENGLISH_TUTOR_LOG_LEVEL` | no | level of the `english_tutor` loggers (CLI default `WARNING`, service `INFO`) |
 | `DATABASE_URL` | service, eval export | app Postgres URL (see "Database role" below) |
 | `ENGLISH_TUTOR_BACKEND_API_KEY` | service, one credential at least | key of the app backend |
@@ -193,6 +194,17 @@ or that lost a judge point. One run per case moves by a case or two from model r
 compare prompt changes with `--repeat 3`: the report then gives each case's pass rate, lists the
 flaky cases and shows any text the model wrote outside the tags. The judge scores the first run.
 
+The safety check has its own cases (`src/english_tutor/evals/cases/guard/safety.yaml`: ordinary
+messages that must pass, and Vietnamese with and without diacritics, teen code and English that
+need support, a block or a redirect). Each case is one classifier call (well under $0.001), and
+the report lists false blocks and misses first:
+
+```bash
+uv run python -m english_tutor.evals.guard_eval --repeat 3
+uv run python -m english_tutor.evals.bench_latency --guard 20 anthropic/claude-haiku-5.5  # added latency
+uv run python -m english_tutor.evals.guard_eval --timeout 10  # verdicts apart from the deadline
+```
+
 New cases can be drafted from real sessions with a read-only export (reads
 `DATABASE_URL`, sends only SELECTs):
 
@@ -207,6 +219,34 @@ learners under 18 and suspended accounts are skipped, emails, links, long number
 learner's name are masked, and session ids become hashes salted per export. Drafts never run as
 cases until someone writes their `expect` block and moves them into `evals/cases/teacher/`.
 
+## Safety check
+
+Every learner message goes to a small classifier (the `guard` route, `teacher/safety.py`):
+DeepSeek v4.1 Flash on Wafer (US) by default, the same model on Inference.net (US) when the first
+call fails fast, 2.5 s deadline for both (median about 0.85 s, below the teacher's first token). Not an Anthropic endpoint: Anthropic's own moderation
+refuses the very messages the guard has to read. The teacher call starts at the same time on the
+message as if it were allowed, and its answer is held back until the verdict, so the learner
+waits only for the slower of the two. A message that needs a different answer drops the held
+one (its cost is logged as a cancelled `teacher` row, with the `teacher_restarted` flag) and the
+teacher starts again with the verdict's note. The classifier returns categories only; the app
+decides what to do with them:
+
+| Categories | Verdict | What happens |
+| --- | --- | --- |
+| `self_harm`, `abuse` | `support` | a system note turns on the teacher's "Learner in distress" rules; if no model answers (an outage, or the provider's moderation refuses the words), fixed support lines with 115 (and 111 for children) are sent instead of an error |
+| `sexual`, `hate`, `violence`, `dangerous` | `block` | a fixed line instead of the teacher's answer |
+| `mature` (alcohol, gambling, gore, dating) | `redirect` for learners under 18 | a system note turns on the "Young learners" rules; adults are not affected |
+| none | `allow` | the turn runs as usual |
+
+It fails open: a timeout or error lets the turn through with the `guard_unavailable` flag, and the
+blocked-term check on the teacher's output still applies. Without a verdict (guard down or off) a
+short local rule still sends outright self-harm statements ("không muốn sống nữa", "tự tử",
+"kill myself") to `support`; such a message also waits for the guard before the teacher starts,
+since it is unlikely to be allowed. Messages with a `support` or `block`
+verdict stay in the stored history (the learner sees them) but reach the model in later turns as
+a note, so the provider's moderation does not refuse the rest of the session. Every classifier
+call is a `guard` row in `ai_usage_logs`; `turn_end` carries `guard_ms`.
+
 ## Layout
 
 ```
@@ -218,7 +258,7 @@ src/english_tutor/
   adapters/       port implementations: app database (sql.py) and in-memory
   data/           seed teachers and scenarios (mirror the DB tables), prices, blocked terms
   pricing.py      price table and cost estimates for calls without a reported cost
-  evals/          eval cases, rule checks + judge handoff (run_eval), latency/cost benchmark
+  evals/          eval cases, rule checks + judge handoff (run_eval), guard eval, latency/cost benchmark
   cli.py          terminal chat and `serve` (local server)
   testing.py      FakeProvider for tests and offline mode
 tests/            unit and integration tests (no network; the SQL adapter runs on SQLite)
