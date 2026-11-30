@@ -45,6 +45,8 @@ def test_provider_overrides_apply():
     )
     assert routes["teacher"].provider == "amazon-bedrock"
     assert routes["teacher"].fallback_provider == "azure/global"
+    tagged = load_routes({"ENGLISH_TUTOR_GUARD_PROVIDER": "sail-research/fp4/us"})
+    assert tagged["guard"].provider == "sail-research/fp4/us"  # provider, quantization, region
 
 
 def test_model_without_provider_clears_the_default_provider():
@@ -60,7 +62,7 @@ def test_model_without_provider_clears_the_default_provider():
     assert both["teacher"].fallback_provider == "amazon-bedrock"
 
 
-@pytest.mark.parametrize("bad", ["Google Vertex", "-vertex", "vertex/", "a/b/c"])
+@pytest.mark.parametrize("bad", ["Google Vertex", "-vertex", "vertex/", "a/b/c/d", "a//b"])
 def test_malformed_provider_slug_is_rejected(bad):
     with pytest.raises(ConfigError, match="ENGLISH_TUTOR_TEACHER_PROVIDER"):
         load_routes({"ENGLISH_TUTOR_TEACHER_PROVIDER": bad})

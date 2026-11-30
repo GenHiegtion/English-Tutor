@@ -117,7 +117,9 @@ async def hedged_stream(
                 continue  # stale event from the loser
             if winner is None:
                 if isinstance(event, ProviderError):
-                    last_error = event
+                    # a moderation refusal says more about the turn than a later outage does
+                    if last_error is None or last_error.kind != "moderation":
+                        last_error = event
                     failed.add(name)
                     if name == "primary":
                         start_fallback()

@@ -60,11 +60,11 @@ class CallMeta(BaseModel):
 
 
 class LLMRequest(BaseModel):
-    role: Literal["teacher", "examiner", "reporter", "writer"]
+    role: Literal["teacher", "guard", "examiner", "reporter", "writer"]
     system: list[SystemBlock]
     messages: list[Message]
     tools: list[ToolSpec] = []
-    json_schema: dict | None = None  # examiner, reporter, writer
+    json_schema: dict | None = None  # guard, examiner, reporter, writer
     max_tokens: int
     metadata: CallMeta
 
@@ -84,10 +84,20 @@ class UsageReport(BaseModel):
 
 
 class ProviderError(BaseModel):
-    kind: Literal["rate_limit", "server", "timeout", "auth", "bad_request", "credit"]
+    # moderation: OpenRouter's input moderation refused the request (403 with flagged reasons)
+    kind: Literal["rate_limit", "server", "timeout", "auth", "bad_request", "credit", "moderation"]
     status: int | None = None
     retryable: bool
     message: str
+    reasons: list[str] = []  # moderation categories, e.g. "self-harm/intent"
+
+
+class ProviderCallError(Exception):
+    """A non-streaming call (``complete_json``) failed; ``error`` says how."""
+
+    def __init__(self, error: ProviderError) -> None:
+        super().__init__(f"{error.kind}: {error.message}")
+        self.error = error
 
 
 class ToolCall(BaseModel):

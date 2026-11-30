@@ -21,14 +21,24 @@ class PromptBundle:
 
 
 @cache
-def _read(name: str) -> str:
-    path = resources.files(TEMPLATE_PACKAGE).joinpath("teacher", f"{name}.md")
+def _read(name: str, folder: str = "teacher") -> str:
+    path = resources.files(TEMPLATE_PACKAGE).joinpath(folder, f"{name}.md")
     return path.read_text(encoding="utf-8").strip()
+
+
+def _bundle(prefix: str, text: str) -> PromptBundle:
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]
+    return PromptBundle(text=text, version=f"{prefix}#{digest}")
 
 
 @cache
 def static_bundle(channel: Channel, mode: Mode) -> PromptBundle:
     names = ("static_rules", f"channel_{channel}", f"mode_{mode}")
     text = "\n\n".join(_read(n) for n in names)
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]
-    return PromptBundle(text=text, version=f"teacher.{channel}.{mode}#{digest}")
+    return _bundle(f"teacher.{channel}.{mode}", text)
+
+
+@cache
+def guard_bundle() -> PromptBundle:
+    """The safety classifier's system prompt, e.g. version ``guard#a1b2c3``."""
+    return _bundle("guard", _read("classify", "guard"))
