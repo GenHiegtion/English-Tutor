@@ -141,6 +141,10 @@ class _Turn:
     blocked: bool = False  # a blocked term was found: the rest of the turn is dropped
     safety: SafetyResult | None = None  # the guard's answer for this turn's message, if screened
     verdict: Verdict = "allow"
+    # for the turn summary log: how the turn ended, when it started, ms until turn_end
+    outcome: str = "completed"
+    started: float = field(default_factory=time.monotonic)
+    total_ms: int | None = None
 
 
 class TeacherService:
@@ -232,6 +236,7 @@ class TeacherService:
     async def _run_turn(
         self, ctx: TurnContext, screening: asyncio.Task[SafetyResult] | None
     ) -> AsyncIterator[TeacherEvent]:
+        started = time.monotonic()
         snapshot, stored = await self.history.load_conversation(ctx.session_id)
         if (
             snapshot is None
@@ -246,7 +251,7 @@ class TeacherService:
             yield TurnFailed(turn_id=ctx.turn_id, reason="invalid_context")
             return
 
-        turn = _Turn(ctx, snapshot, persona, LangTagParser(ctx.channel))
+        turn = _Turn(ctx, snapshot, persona, LangTagParser(ctx.channel), started=started)
         switch_note = None
         if ctx.persona_id != snapshot.persona_id:
             switch_note = await self._switch_persona(turn)
@@ -373,6 +378,7 @@ class TeacherService:
             else:
                 turn.flags.append("missing_goal_vi")
             yield self._segment_event(turn, "en", scenario.opener)
+        turn.outcome = "opener"
         start = StoredMessage(
             turn_id=turn.ctx.turn_id,
             message=Message(role="user", content=[TextPart(text=SESSION_START_NOTE)]),
@@ -472,6 +478,7 @@ class TeacherService:
                     )
                     for text in lines:
                         yield self._segment_event(turn, "vi", text)
+                    turn.outcome = "fixed_reply"
                     turn.completed = True
                     turn.unsaved = (
                         [user_msg, self._assistant_stored(turn)],
@@ -488,6 +495,8 @@ class TeacherService:
                     error.message,
                 )
                 turn.completed = True
+                turn.outcome = "failed"
+                self._log_turn(turn, self._usage_records(turn))
                 yield TurnFailed(turn_id=ctx.turn_id, reason="providers_down")
                 return
             if error is not None:
@@ -580,6 +589,7 @@ class TeacherService:
         """End the turn with fixed Vietnamese lines and no LLM call (see ``_opener``)."""
         for text in lines:
             yield self._segment_event(turn, "vi", text)
+        turn.outcome = "blocked"
         turn.completed = True
         try:  # end first, write after (see _llm_turn)
             yield TerminalAction(turn_id=turn.ctx.turn_id, tool="open_turn")
@@ -872,6 +882,7 @@ class TeacherService:
         )
 
     def _turn_end(self, turn: _Turn, provider: str | None = None) -> TurnEnd:
+        turn.total_ms = _ms_since(turn.started)
         usage = turn.usage
         return TurnEnd(
             turn_id=turn.ctx.turn_id,
@@ -888,9 +899,95 @@ class TeacherService:
             guard_ms=turn.safety.latency_ms if turn.safety else None,
         )
 
+    @staticmethod
+    def _log_turn(turn: _Turn, usage: list[UsageRecord]) -> None:
+        """One INFO line per turn: how it ended, who answered, timings, tokens and cost.
+
+        Never the learner's or the teacher's words: only ids, counts, labels and amounts.
+        """
+        ctx = turn.ctx
+        answer = next((r for r in usage if r.role == "teacher" and not r.cancelled), None)
+        cost_by_role: dict[str, float] = {}
+        for row in usage:
+            cost_by_role[row.role] = cost_by_role.get(row.role, 0.0) + (row.cost_usd or 0.0)
+        cost = sum(cost_by_role.values())
+        tokens_in = sum(r.input_tokens + r.cache_read_tokens + r.cache_write_tokens for r in usage)
+        tokens_cached = sum(r.cache_read_tokens for r in usage)
+        tokens_out = sum(r.output_tokens for r in usage)
+        total_ms = turn.total_ms if turn.total_ms is not None else _ms_since(turn.started)
+        guard_ms = turn.safety.latency_ms if turn.safety else None
+        categories = list(turn.safety.categories) if turn.safety else []
+        terminal = turn.terminal.name if turn.terminal else "open_turn"
+        flags = sorted(set(turn.flags))
+        logger.info(
+            "turn %s: session=%s turn=%s %s/%s persona=%s verdict=%s model=%s provider=%s "
+            "fallback=%s ttft_ms=%s guard_ms=%s total_ms=%d segments=%d end=%s stop=%s "
+            "tokens_in=%d (cached %d) tokens_out=%d cost=$%.6f (%s) flags=%s",
+            turn.outcome,
+            ctx.session_id,
+            ctx.turn_id,
+            ctx.channel,
+            ctx.mode,
+            turn.persona.id,
+            turn.verdict,
+            answer.model if answer else "none",
+            answer.provider if answer else "none",
+            turn.fallback_used,
+            turn.ttft_ms,
+            guard_ms,
+            total_ms,
+            len(turn.segments),
+            terminal,
+            turn.stop,
+            tokens_in,
+            tokens_cached,
+            tokens_out,
+            cost,
+            ", ".join(f"{role} ${amount:.6f}" for role, amount in cost_by_role.items()) or "-",
+            ",".join(flags) or "-",
+            extra={
+                "event": "turn_summary",
+                "outcome": turn.outcome,
+                "session_id": ctx.session_id,
+                "turn_id": ctx.turn_id,
+                "channel": ctx.channel,
+                "mode": ctx.mode,
+                "persona_id": turn.persona.id,
+                "verdict": turn.verdict,
+                "categories": categories,
+                "model": answer.model if answer else None,
+                "provider": answer.provider if answer else None,
+                "fallback_used": turn.fallback_used,
+                "ttft_ms": turn.ttft_ms,
+                "guard_ms": guard_ms,
+                "total_ms": total_ms,
+                "segments": len(turn.segments),
+                "terminal": terminal,
+                "stop": turn.stop,
+                "tokens_in": tokens_in,
+                "tokens_cached": tokens_cached,
+                "tokens_out": tokens_out,
+                "cost_usd": round(cost, 6),
+                "cost_by_role": {role: round(amount, 6) for role, amount in cost_by_role.items()},
+                "calls": [
+                    {
+                        "role": r.role,
+                        "model": r.model,
+                        "provider": r.provider,
+                        "cost_usd": r.cost_usd,
+                        "fallback": r.fallback_used,
+                        "cancelled": r.cancelled,
+                    }
+                    for r in usage
+                ],
+                "flags": flags,
+            },
+        )
+
     async def _save(
         self, turn: _Turn, messages: list[StoredMessage], usage: list[UsageRecord]
     ) -> None:
+        self._log_turn(turn, usage)
         await self.history.append_turn(
             turn.ctx.session_id,
             TurnRecord(turn_id=turn.ctx.turn_id, messages=messages, usage=usage),
@@ -902,11 +999,16 @@ class TeacherService:
         delivered = self._delivered.get(turn.ctx.turn_id)
         kept = [s for s in turn.segments if delivered is None or s.seq <= delivered]
         turn.flags.append("cancelled")
+        turn.outcome = "cancelled"
         assistant = self._assistant_stored(turn, kept, cancelled=True)
         messages = [user_msg]
         if assistant.message.content:  # an empty assistant message is dropped entirely
             messages.append(assistant)
         await self._save(turn, messages, self._usage_records(turn, cancelled=True))
+
+
+def _ms_since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
 
 
 def _has_words(text: str) -> bool:
