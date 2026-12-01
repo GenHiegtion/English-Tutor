@@ -52,6 +52,7 @@ development only (`--offline` also skips OpenRouter).
 | `ENGLISH_TUTOR_CORS_ORIGINS` | no | comma-separated web origins allowed to call the service |
 | `ENGLISH_TUTOR_DOCS` | no | `off` hides `/docs` and `/openapi.json` |
 | `ENGLISH_TUTOR_TURNS_PER_MINUTE` / `ENGLISH_TUTOR_SESSIONS_PER_HOUR` | no | per-learner limits (20 / 30) |
+| `ENGLISH_TUTOR_DASHBOARD_PASSWORD` | no | turns on the admin dashboard at `/dashboard` (16+ characters; see "Dashboard") |
 
 Model ids are OpenRouter ids (`vendor/model`); unset or empty keeps the defaults in
 `src/english_tutor/config.py`. Token limits, effort and timeouts stay in code because they are tuned
@@ -247,6 +248,32 @@ verdict stay in the stored history (the learner sees them) but reach the model i
 a note, so the provider's moderation does not refuse the rest of the session. Every classifier
 call is a `guard` row in `ai_usage_logs`; `turn_end` carries `guard_ms`.
 
+## Dashboard
+
+`/dashboard` is a password-protected admin page over the app database: it sends only SELECTs and
+is off (404) until `ENGLISH_TUTOR_DASHBOARD_PASSWORD` is set. It rebuilds each turn from its
+`messages` rows (flags, teacher) and `ai_usage_logs` rows (calls, tokens, cost) and shows:
+
+| Page | What it answers |
+| --- | --- |
+| Overview | cost, turns, sessions, learners, cost per turn, first-token time, flagged and not-allowed turns, each against the previous period of the same length; cost per day (per hour for one day); "needs attention" notes |
+| Cost | cost by role, model, provider, teacher, channel/mode, scenario, prompt version, CEFR, age band, learner, session; cancelled-call cost; token mix and cache hit rate |
+| Months | every month's totals; two months side by side, on the same days while the current month runs |
+| Safety | guard verdicts and categories over time, fail-open and moderation events, guard latency and cost, by age band; latest turns not allowed |
+| Teacher quality | rate of each output and input flag against its threshold (`address_mismatch` 2%, `cefr_overshoot` 5%, `asked_personal_info` 0.5%), by teacher, CEFR and channel/mode |
+| Latency | first-token time p50/p95 over time and as a histogram, per model and provider, fallback rate |
+| Sessions, Turns | filterable lists; a turn or a session opens the conversation as the learner saw it, the tool calls, flags and every LLM call |
+
+It shows learners' names and words, so share the password with the team only. Sign-in sets an
+HttpOnly, SameSite=Strict cookie for 12 hours, signed with a key derived from the password
+(changing the password signs everyone out); ten wrong passwords a minute block sign-in for a
+minute. Times are in Asia/Ho_Chi_Minh. Turns that failed before anything was stored
+(`providers_down`) are not in the database; they appear only in the turn log.
+
+```bash
+uv run python scripts/dashboard_demo.py   # local preview on made-up data in a temporary SQLite file
+```
+
 ## Layout
 
 ```
@@ -255,6 +282,7 @@ src/english_tutor/
   prompts/        versioned prompt templates, registry (prompt_version) and builder
   teacher/        parser, tools, guards, history, hedged streaming, runner, personas
   api/            FastAPI service: routes, auth, settings, turn streams, rate limits, JSON logs
+  dashboard/      admin dashboard: read-only queries, report numbers, sign-in, static page
   adapters/       port implementations: app database (sql.py) and in-memory
   data/           seed teachers and scenarios (mirror the DB tables), prices, blocked terms
   pricing.py      price table and cost estimates for calls without a reported cost
@@ -262,7 +290,7 @@ src/english_tutor/
   cli.py          terminal chat and `serve` (local server)
   testing.py      FakeProvider for tests and offline mode
 tests/            unit and integration tests (no network; the SQL adapter runs on SQLite)
-scripts/          check.sh (lint, format, tests, clean), build_wordlist.py
+scripts/          check.sh (lint, format, tests, clean), build_wordlist.py, dashboard_demo.py
 ```
 
 ## Design notes

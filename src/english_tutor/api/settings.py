@@ -10,6 +10,7 @@
 | ``ENGLISH_TUTOR_DOCS`` | ``off`` hides ``/docs`` and ``/openapi.json`` (default ``on``) |
 | ``ENGLISH_TUTOR_TURNS_PER_MINUTE`` | turns one learner may start per minute (default 20) |
 | ``ENGLISH_TUTOR_SESSIONS_PER_HOUR`` | sessions one learner may open per hour (default 30) |
+| ``ENGLISH_TUTOR_DASHBOARD_PASSWORD`` | password of ``/dashboard`` (16+ chars); unset = off |
 """
 
 from __future__ import annotations
@@ -31,8 +32,10 @@ CORS_ORIGINS_ENV = "ENGLISH_TUTOR_CORS_ORIGINS"
 DOCS_ENV = "ENGLISH_TUTOR_DOCS"
 TURNS_PER_MINUTE_ENV = "ENGLISH_TUTOR_TURNS_PER_MINUTE"
 SESSIONS_PER_HOUR_ENV = "ENGLISH_TUTOR_SESSIONS_PER_HOUR"
+DASHBOARD_PASSWORD_ENV = "ENGLISH_TUTOR_DASHBOARD_PASSWORD"
 
 MIN_SECRET_CHARS = 32  # e.g. `openssl rand -hex 32` gives 64
+MIN_DASHBOARD_PASSWORD_CHARS = 16  # typed by a person, but it guards learners' conversations
 DEFAULT_TURNS_PER_MINUTE = 20
 DEFAULT_SESSIONS_PER_HOUR = 30
 TOKEN_AUDIENCE = "english-tutor"
@@ -53,6 +56,7 @@ class ApiSettings(BaseModel):
     turns_per_minute: int = DEFAULT_TURNS_PER_MINUTE
     sessions_per_hour: int = DEFAULT_SESSIONS_PER_HOUR
     turn_lock_wait_s: float = TURN_LOCK_WAIT_S
+    dashboard_password: str | None = Field(default=None, repr=False)
     auth_disabled: bool = False  # local dev server only; never set from the environment
 
     @classmethod
@@ -74,6 +78,7 @@ class ApiSettings(BaseModel):
             docs_enabled=(value(DOCS_ENV) or "on").lower() not in {"off", "false", "0", "no"},
             turns_per_minute=_positive_int(env, TURNS_PER_MINUTE_ENV, DEFAULT_TURNS_PER_MINUTE),
             sessions_per_hour=_positive_int(env, SESSIONS_PER_HOUR_ENV, DEFAULT_SESSIONS_PER_HOUR),
+            dashboard_password=value(DASHBOARD_PASSWORD_ENV),
         )
 
     def validate_for_production(self) -> None:
@@ -89,6 +94,11 @@ class ApiSettings(BaseModel):
                 problems.append(f"{API_KEY_ENVS[caller]} must have >= {MIN_SECRET_CHARS} chars")
         if self.token_secret is not None and len(self.token_secret) < MIN_SECRET_CHARS:
             problems.append(f"{TOKEN_SECRET_ENV} must have >= {MIN_SECRET_CHARS} chars")
+        password = self.dashboard_password
+        if password is not None and len(password) < MIN_DASHBOARD_PASSWORD_CHARS:
+            problems.append(
+                f"{DASHBOARD_PASSWORD_ENV} must have >= {MIN_DASHBOARD_PASSWORD_CHARS} chars"
+            )
         if len(set(self.api_keys.values())) < len(self.api_keys):
             problems.append("each caller needs its own API key")
         if problems:
