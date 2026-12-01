@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>English Tutor Dashboard</title>
+<link rel="stylesheet" href="/dashboard/assets/app.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="head">
+    <div>
+      <h1>English Tutor</h1>
+      <p class="hint" id="windowNote">Loading…</p>
+    </div>
+    <div class="head-tools">
+      <button type="button" class="ghost" id="theme" title="Switch light / dark">Theme</button>
+      <button type="button" class="ghost" id="signout">Sign out</button>
+    </div>
+  </header>
+
+  <div class="topbar">
+    <nav class="tabbar" aria-label="Pages">
+      <a href="#/overview" data-page="overview">Overview</a>
+      <a href="#/cost" data-page="cost">Cost</a>
+      <a href="#/months" data-page="months">Months</a>
+      <a href="#/safety" data-page="safety">Safety<span id="badgeSafety" class="badge-n" hidden></span></a>
+      <a href="#/quality" data-page="quality">Teacher quality<span id="badgeQuality" class="badge-n" hidden></span></a>
+      <a href="#/latency" data-page="latency">Latency</a>
+      <a href="#/sessions" data-page="sessions">Sessions</a>
+      <a href="#/turns" data-page="turns">Turns</a>
+    </nav>
+    <section class="filters" aria-label="Filters">
+      <div class="filter-row">
+        <div id="quick" class="segmented" role="group" aria-label="Quick range">
+          <button type="button" data-range="today">Today</button>
+          <button type="button" data-range="7">7 days</button>
+          <button type="button" data-range="30">30 days</button>
+          <button type="button" data-range="month">This month</button>
+          <button type="button" data-range="90">90 days</button>
+        </div>
+        <div class="dates">
+          <input type="date" id="from" aria-label="From"><span aria-hidden="true">–</span><input type="date" id="to" aria-label="To">
+        </div>
+        <button type="button" class="ghost" id="toggleFilters" aria-expanded="false" aria-controls="moreFilters">Filters</button>
+        <div class="live">
+          <span id="updated">Not loaded yet</span>
+          <label class="check" title="Reload every 30 seconds while this tab is visible"><input type="checkbox" id="liveToggle" checked> Live</label>
+          <button type="button" class="ghost" id="reload">Reload</button>
+        </div>
+      </div>
+      <div id="moreFilters" class="more-filters" hidden>
+        <label>Channel <select id="f-channel"></select></label>
+        <label>Mode <select id="f-mode"></select></label>
+        <label>Teacher <select id="f-persona"></select></label>
+        <label>Scenario <select id="f-scenario"></select></label>
+        <label>Learner id <input type="text" id="f-user_id" placeholder="UUID" spellcheck="false"></label>
+        <label>Session id <input type="text" id="f-session_id" placeholder="UUID" spellcheck="false"></label>
+        <button type="button" id="applyFilters">Apply</button>
+      </div>
+      <div id="activeFilters" class="chips" hidden></div>
+    </section>
+  </div>
+
+  <div id="status" class="status" role="status" hidden></div>
+
+  <main>
+    <section id="page-overview" class="page" aria-label="Overview"></section>
+    <section id="page-cost" class="page" aria-label="Cost" hidden></section>
+    <section id="page-months" class="page" aria-label="Months" hidden></section>
+    <section id="page-safety" class="page" aria-label="Safety" hidden></section>
+    <section id="page-quality" class="page" aria-label="Teacher quality" hidden></section>
+    <section id="page-latency" class="page" aria-label="Latency" hidden></section>
+    <section id="page-sessions" class="page" aria-label="Sessions" hidden></section>
+    <section id="page-turns" class="page" aria-label="Turns" hidden></section>
+  </main>
+</div>
+
+<div id="drawerBack" class="drawer-back" hidden></div>
+<aside id="drawer" class="drawer" aria-label="Details" hidden></aside>
+
+<script src="/dashboard/assets/charts.js"></script>
+<script src="/dashboard/assets/app.js"></script>
+</body>
+</html>

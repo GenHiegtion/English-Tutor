@@ -209,7 +209,7 @@ def create_engine(url: str) -> AsyncEngine:
 
 async def ping(engine: AsyncEngine) -> None:
     """Raise if the database cannot answer a trivial query."""
-    await _read(engine, text("SELECT 1"))
+    await read_rows(engine, text("SELECT 1"))
 
 
 @asynccontextmanager
@@ -230,7 +230,7 @@ async def _retrying[T](step: Callable[[], Awaitable[T]]) -> T:
         return await step()
 
 
-async def _read(engine: AsyncEngine, *queries: Executable) -> list[Sequence[Row[Any]]]:
+async def read_rows(engine: AsyncEngine, *queries: Executable) -> list[Sequence[Row[Any]]]:
     """The rows of each query, all on one connection (one round trip per query)."""
 
     async def step() -> list[Sequence[Row[Any]]]:
@@ -313,14 +313,14 @@ class SqlHistoryStore:
         sid = parse_uuid(session_id)
         if sid is None:
             return None
-        (rows,) = await _read(self._engine, _session_query(sid))
+        (rows,) = await read_rows(self._engine, _session_query(sid))
         return _session_state(rows)
 
     async def load_messages(self, session_id: str) -> list[StoredMessage]:
         sid = parse_uuid(session_id)
         if sid is None:
             return []
-        (rows,) = await _read(self._engine, _messages_query(sid))
+        (rows,) = await read_rows(self._engine, _messages_query(sid))
         return [_stored_message(row) for row in rows]
 
     async def load_conversation(
@@ -330,7 +330,7 @@ class SqlHistoryStore:
         sid = parse_uuid(session_id)
         if sid is None:
             return None, []
-        session_rows, message_rows = await _read(
+        session_rows, message_rows = await read_rows(
             self._engine, _session_query(sid), _messages_query(sid)
         )
         state = _session_state(session_rows)
@@ -416,7 +416,7 @@ class SqlLearnerStore:
         query = select(users.c.name, users.c.level, users.c.age_band, users.c.disabled_at).where(
             users.c.id == uid
         )
-        (rows,) = await _read(self._engine, query)
+        (rows,) = await read_rows(self._engine, query)
         row = rows[0] if rows else None
         if row is None or row.disabled_at is not None:
             return None
@@ -465,7 +465,7 @@ class SqlPersonaStore:
         return (await self._catalog.items()).get(persona_id)
 
     async def _load(self) -> dict[str, Persona]:
-        (rows,) = await _read(self._engine, select(teacher_personas).order_by("id"))
+        (rows,) = await read_rows(self._engine, select(teacher_personas).order_by("id"))
         loaded: dict[str, Persona] = {}
         for row in rows:
             try:
@@ -513,7 +513,7 @@ class SqlScenarioStore:
             .where(scenarios.c.active.is_(True))
             .order_by(scenarios.c.level, scenarios.c.id)
         )
-        (rows,) = await _read(self._engine, query)
+        (rows,) = await read_rows(self._engine, query)
         loaded: dict[str, ScenarioRef] = {}
         for row in rows:
             try:

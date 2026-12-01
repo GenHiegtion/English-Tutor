@@ -52,6 +52,10 @@ from english_tutor.api.schemas import (
 from english_tutor.api.settings import ApiSettings
 from english_tutor.api.turns import TurnBusy, TurnStreams
 from english_tutor.bootstrap import build_service
+from english_tutor.dashboard.auth import DashboardKeys
+from english_tutor.dashboard.reader import DashboardReader
+from english_tutor.dashboard.routes import DashboardState
+from english_tutor.dashboard.routes import router as dashboard_router
 from english_tutor.models import LearnerProfile, SessionState
 from english_tutor.ports import ScenarioStore
 from english_tutor.teacher.context import LearnerInput, TurnContext
@@ -327,8 +331,12 @@ def create_app(
     *,
     engine: AsyncEngine | None = None,
     require_known_learner: bool = False,
+    dashboard: DashboardState | None = None,
 ) -> FastAPI:
-    """The FastAPI app over a ready TeacherService; ``engine`` is disposed on shutdown."""
+    """The FastAPI app over a ready TeacherService; ``engine`` is disposed on shutdown.
+
+    ``dashboard`` turns on ``/dashboard``; without it those routes answer 404.
+    """
     turns = TurnStreams(service, settings.turn_lock_wait_s)
     database = DatabaseProbe(engine) if engine is not None else None
 
@@ -361,8 +369,10 @@ def create_app(
         database=database,
         require_known_learner=require_known_learner,
     )
+    app.state.dashboard = dashboard
     install_error_handlers(app)
     app.include_router(router)
+    app.include_router(dashboard_router)
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -388,8 +398,20 @@ def production_app() -> FastAPI:
         learners=SqlLearnerStore(engine),
     )
     return create_app(
-        service, SqlScenarioStore(engine), settings, engine=engine, require_known_learner=True
+        service,
+        SqlScenarioStore(engine),
+        settings,
+        engine=engine,
+        require_known_learner=True,
+        dashboard=dashboard_state(engine, settings),
     )
+
+
+def dashboard_state(engine: AsyncEngine, settings: ApiSettings) -> DashboardState | None:
+    """The dashboard over the app database, or None when no password is configured."""
+    if not settings.dashboard_password:
+        return None
+    return DashboardState(DashboardReader(engine), DashboardKeys(settings.dashboard_password))
 
 
 def dev_app(*, offline: bool = False) -> FastAPI:
