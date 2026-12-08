@@ -69,7 +69,7 @@ TEACHER_LINES = [
     ("Mình luyện nói nhé.", "Tell me about your weekend."),
 ]
 TEACHER_FLAGS = [
-    "vi_ratio_off",
+    "language_mismatch",
     "cefr_overshoot",
     "too_long",
     "address_mismatch",

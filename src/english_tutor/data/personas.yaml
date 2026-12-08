@@ -11,8 +11,8 @@
 # description_vi is what learners read where they pick a teacher; it is not part of the prompt.
 #
 # Teachers differ first in teaching style (how they correct, pace, humour, kind of examples),
-# then in gender, age, home region, former job and hobbies. The share of Vietnamese is set by
-# the learner's level, not by the teacher. Home regions, former jobs and hobbies of the teachers
+# then in gender, age, home region, former job and hobbies. The reply language follows the
+# learner's message and level, not the teacher. Home regions, former jobs and hobbies of the teachers
 # from `thu` on were chosen with reference to the spread in Nemotron-Personas-Vietnam (NVIDIA,
 # FPT Smart Cloud and the FPT Quantum AI & Cyber Security Institute; CC BY 4.0,
 # https://huggingface.co/datasets/nvidia/Nemotron-Personas-Vietnam). No record was copied: those

@@ -84,7 +84,7 @@ def turn_flags(segments, **kw):
         "address": ADDRESS,
         "cefr": "A2",
         "mistakes_recorded": 0,
-        "recent_vi_ratio": None,
+        "learner_language": None,
     }
     return guards.check_turn(segments, **{**base, **kw})
 
@@ -98,12 +98,49 @@ def test_address_mismatch_ignores_quotes_and_compounds():
     assert "address_mismatch" not in turn_flags([seg("Em có một bạn mèo tên Mimi, dễ thương quá!")])
 
 
-def test_too_many_corrections_and_length_and_ratio():
+def test_too_many_corrections_and_length():
     assert "too_many_corrections" in turn_flags([seg("Em nói tốt.")], mistakes_recorded=3)
     long = seg("Một. Hai. Ba. Bốn. Năm.")
     assert "too_long" in turn_flags([long])
-    assert "vi_ratio_off" in turn_flags([seg("Em nói tốt.")], recent_vi_ratio=95.0)
-    assert "vi_ratio_off" not in turn_flags([seg("Em nói tốt.")], recent_vi_ratio=55.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ko biet noi gi", "vi"),
+        ("Tại sao phải dùng went vậy?", "vi"),
+        ("I wood like a cofee, please", "en"),
+        ("Hola, ¿cómo estás? Me gusta mucho el fútbol.", None),  # neither: no language check
+        ("😀👍", None),
+    ],
+)
+def test_learner_language(text, expected):
+    assert guards.learner_language(text, load_wordlist()) == expected
+
+
+VI_FIX = seg("Em viết đúng rồi, chỉ cần thêm s.")
+EN_LINE = seg("What do you like?", "en")
+
+
+@pytest.mark.parametrize(
+    ("learner_language", "cefr", "mistakes", "segments", "flagged"),
+    [
+        ("vi", "A2", 0, [EN_LINE], True),  # a Vietnamese question answered in English
+        ("vi", "C1", 0, [VI_FIX, EN_LINE], False),  # Vietnamese is answered in Vietnamese
+        ("en", "A2", 0, [VI_FIX, EN_LINE], True),  # no mistake: all English, even at A2
+        ("en", "A2", 0, [EN_LINE], False),
+        ("en", "B1", 1, [VI_FIX, EN_LINE], False),  # a Vietnamese correction below B2
+        ("en", "B2", 1, [VI_FIX, EN_LINE], True),  # from B2 the correction is in English
+        ("en", "B2", 1, [EN_LINE], False),
+        ("vi", "A2", 0, [], False),  # an empty turn has its own flag
+        (None, "A2", 0, [EN_LINE], False),  # no learner line: nothing to compare
+    ],
+)
+def test_language_mismatch(learner_language, cefr, mistakes, segments, flagged):
+    flags = turn_flags(
+        segments, learner_language=learner_language, cefr=cefr, mistakes_recorded=mistakes
+    )
+    assert ("language_mismatch" in flags) is flagged
 
 
 def test_a_long_sentence_cut_by_the_parser_counts_once():

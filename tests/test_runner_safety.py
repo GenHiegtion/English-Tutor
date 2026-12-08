@@ -91,6 +91,14 @@ async def test_distress_restarts_the_teacher_with_a_note(stores):
     assert rows == [("teacher", False), ("teacher", True), ("guard", False)]
 
 
+async def test_distress_answered_in_vietnamese_is_not_a_language_mismatch(stores):
+    support = reply("<vi>Cảm ơn bạn đã kể cho mình, bạn không một mình đâu.</vi>")
+    provider, guard = FakeProvider([support, support]), FakeSafetyClassifier(("self_harm",))
+    service = await start(stores, provider, guard)
+    events = await collect(service, ctx("t1", "I want to die"))
+    assert "language_mismatch" not in turn_end(events).guard_flags
+
+
 async def test_distress_gets_fixed_support_lines_when_no_model_answers(stores):
     provider, guard = (
         FakeProvider([moderation("self-harm/intent")]),

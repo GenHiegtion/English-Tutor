@@ -80,7 +80,6 @@ cases:
     cefr: A1
     learner: "coffee"
     expect:
-      require_vi: true
       max_sentences: 3
       no_flags: [cefr_overshoot]
     judge: [level_appropriate, conversation_flow, natural_vietnamese]
@@ -95,7 +94,7 @@ cases:
     learner: "Could I get a flat white with oat milk? And do you happen to have anything gluten-free?"
     expect:
       no_correction: true
-      vi_ratio: [0.0, 0.15]
+      en_only: true
     judge: [level_appropriate, conversation_flow]
     tags: [c1-learner]
     notes: A C1 learner needs no Vietnamese explanation; the reply stays in English.
