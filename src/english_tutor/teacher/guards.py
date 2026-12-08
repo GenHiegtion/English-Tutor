@@ -12,11 +12,10 @@ from pathlib import Path
 import yaml
 
 from english_tutor.models import Address, CefrLevel
-from english_tutor.teacher.parser import Segment, count_words
-from english_tutor.teacher.persona import MAX_WORDS_PER_SENTENCE, VI_TARGET_PCT
-from english_tutor.teacher.wordlist import MAX_UNKNOWN_SHARE, CefrWordlist
+from english_tutor.teacher.parser import Lang, Segment, count_words
+from english_tutor.teacher.persona import ENGLISH_CORRECTION_LEVELS, MAX_WORDS_PER_SENTENCE
+from english_tutor.teacher.wordlist import LEVELS, MAX_UNKNOWN_SHARE, CefrWordlist
 
-VI_RATIO_TOLERANCE = 20  # percentage points
 # Vietnamese emergency lines the prompt may give a learner in distress: child protection,
 # police, fire, ambulance. They need no source.
 HOTLINES = frozenset({111.0, 113.0, 114.0, 115.0})
@@ -50,6 +49,7 @@ _PLAIN_VIETNAMESE = (
 )
 _PLAIN_VIETNAMESE_WORDS = frozenset(_PLAIN_VIETNAMESE.split())
 VIETNAMESE_WORD_SHARE = 0.5  # more than half the words
+ENGLISH_WORD_SHARE = 0.5  # at least half the words are in the English word list
 _SMALL_NUMBERS = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
     "fifteen sixteen seventeen eighteen nineteen twenty"
@@ -129,6 +129,23 @@ def looks_vietnamese(text: str) -> bool:
     return vietnamese / len(words) > VIETNAMESE_WORD_SHARE
 
 
+def learner_language(text: str, wordlist: CefrWordlist | None) -> Lang | None:
+    """The language of a learner message: "vi", "en", or None for anything else.
+
+    English needs most words in the English word list (when there is one), so a message in a
+    third language (Spanish, French...) is not taken for English.
+    """
+    if looks_vietnamese(text):
+        return "vi"
+    words = _WORD_RE.findall(_nfc(text))
+    if not words:
+        return None
+    if wordlist is None:
+        return "en"
+    english = sum(wordlist.knows(w, LEVELS[-1]) for w in words)
+    return "en" if english / len(words) >= ENGLISH_WORD_SHARE else None
+
+
 def vi_ratio(segments: list[Segment]) -> float | None:
     vi = sum(count_words(s.text) for s in segments if s.lang == "vi")
     total = sum(count_words(s.text) for s in segments)
@@ -141,7 +158,7 @@ def check_turn(
     address: Address,
     cefr: CefrLevel,
     mistakes_recorded: int,
-    recent_vi_ratio: float | None,
+    learner_language: Lang | None,
     grounding: Iterable[str] = (),
     check_numbers: bool = True,
     wordlist: CefrWordlist | None = None,
@@ -153,6 +170,8 @@ def check_turn(
     ``grounding`` holds the texts a number may come from (learner messages, tool results,
     scenario data). ``check_numbers`` is off where inventing details is the point (role-play).
     ``learner_text`` is the learner's line: sentences echoing it skip the CEFR check.
+    ``learner_language`` is the language of that line; None skips the language check (no line,
+    or a turn whose language is set by other rules).
     """
     flags: list[str] = []
 
@@ -169,11 +188,10 @@ def check_turn(
     if count_sentences(segments) > MAX_SENTENCES:
         flags.append("too_long")
 
-    if (
-        recent_vi_ratio is not None
-        and abs(recent_vi_ratio - VI_TARGET_PCT[cefr]) > VI_RATIO_TOLERANCE
+    if learner_language is not None and _wrong_language(
+        segments, learner_language, cefr, mistakes_recorded
     ):
-        flags.append("vi_ratio_off")
+        flags.append("language_mismatch")
 
     if _overshoots_level(segments, cefr, wordlist, exempt_words, learner_text):
         flags.append("cefr_overshoot")
@@ -184,6 +202,23 @@ def check_turn(
     if any(_PERSONAL_INFO_RE.search(s.text) for s in segments):
         flags.append("asked_personal_info")
     return flags
+
+
+def _wrong_language(
+    segments: list[Segment], learner_language: Lang, cefr: CefrLevel, mistakes_recorded: int
+) -> bool:
+    """Whether the reply breaks the rule "reply in the language the learner just used".
+
+    Vietnamese learner line: the reply has Vietnamese. English line: the reply is all English,
+    except one Vietnamese correction below B2.
+    """
+    if not segments:  # an empty turn has its own flag
+        return False
+    has_vi = any(s.lang == "vi" for s in segments)
+    if learner_language == "vi":
+        return not has_vi
+    corrects_in_vietnamese = mistakes_recorded > 0 and cefr not in ENGLISH_CORRECTION_LEVELS
+    return has_vi and not corrects_in_vietnamese
 
 
 def count_sentences(segments: list[Segment]) -> int:

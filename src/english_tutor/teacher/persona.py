@@ -9,24 +9,23 @@ DEFAULT_ADDRESS = Address(teacher="mình", learner="bạn")
 # Vietnamese pronouns that are also titles: a teacher who calls themself "cô" says "cô Lan".
 TITLE_PRONOUNS = frozenset({"cô", "thầy", "anh", "chị", "chú", "bác", "dì", "cậu", "ông", "bà"})
 
-# Target share of Vietnamese words by learner level.
 AGE_LABELS: dict[str, str] = {
     "under_18": "under 18 (a child or teenager)",
     "adult": "adult",
     "senior": "older adult",
 }
-VI_TARGET_PCT: dict[CefrLevel, int] = {"A1": 70, "A2": 50, "B1": 35, "B2": 20, "C1": 10, "C2": 10}
+# Levels whose English mistakes are corrected in English; below them, in one Vietnamese sentence.
+ENGLISH_CORRECTION_LEVELS: frozenset[CefrLevel] = frozenset({"B2", "C1", "C2"})
+_LANGUAGE_RULE = (
+    "Reply in the language the learner just used: Vietnamese to Vietnamese, English to English. "
+    "Correct English gets no <vi> at all: no Vietnamese praise or comment."
+)
 # Repeated in the session block, next to the level, where the model weighs it most.
-VI_USE_BY_LEVEL: dict[CefrLevel, str] = {
-    "A1": "Use Vietnamese for explanations and short hints; keep English very simple.",
-    "A2": "Use Vietnamese for explanations; react and ask in simple English.",
-    "B1": "Use Vietnamese only for a short correction; everything else is in English.",
-    "B2": "Use Vietnamese only for a short correction; everything else is in English.",
-    "C1": "Use English for everything, corrections included, unless the learner writes in "
-    "Vietnamese.",
-    "C2": "Use English for everything, corrections included, unless the learner writes in "
-    "Vietnamese.",
-}
+_VI_CORRECTION_RULE = (
+    "Correct an English mistake in one short Vietnamese sentence; the rest of the turn stays in "
+    "English."
+)
+_EN_CORRECTION_RULE = "Correct an English mistake in English too: the whole turn is in English."
 MAX_WORDS_PER_SENTENCE: dict[CefrLevel, int | None] = {
     "A1": 8,
     "A2": 12,
@@ -88,8 +87,12 @@ def render_session_block(
         "",
         "## The learner",
         f"CEFR level: {learner.cefr}.",
-        f"Target share of Vietnamese words: about {VI_TARGET_PCT[learner.cefr]}%. "
-        + VI_USE_BY_LEVEL[learner.cefr],
+        f"{_LANGUAGE_RULE} "
+        + (
+            _EN_CORRECTION_RULE
+            if learner.cefr in ENGLISH_CORRECTION_LEVELS
+            else _VI_CORRECTION_RULE
+        ),
     ]
     if learner.age_band in AGE_LABELS:
         lines.append(f"Age group: {AGE_LABELS[learner.age_band]}.")

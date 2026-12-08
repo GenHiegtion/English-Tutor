@@ -61,7 +61,7 @@ from english_tutor.teacher.history import (
 )
 from english_tutor.teacher.hold import HeldStream
 from english_tutor.teacher.input_checks import InputCheck, check_input
-from english_tutor.teacher.parser import LangTagParser, Segment
+from english_tutor.teacher.parser import Lang, LangTagParser, Segment
 from english_tutor.teacher.persona import compute_address, persona_line, spoken_name
 from english_tutor.teacher.safety import (
     SafetyResult,
@@ -80,7 +80,6 @@ from english_tutor.teacher.tools import (
 from english_tutor.teacher.wordlist import CefrWordlist, load_wordlist
 
 logger = logging.getLogger(__name__)
-RECENT_RATIO_TURNS = 10
 SWITCH_NOTE_START = "[System note: the learner just switched teachers."
 OPENER_MODES: frozenset[Mode] = frozenset({"scenario", "free_chat"})  # teacher speaks first
 LEARNER_PREFIX: dict[Channel, str] = {"voice": "[Học viên nói]:", "text": "[Học viên viết]:"}
@@ -702,21 +701,25 @@ class TeacherService:
     def _finalize_flags(
         self, turn: _Turn, stored: list[StoredMessage], user_msg: StoredMessage
     ) -> None:
-        # the switch greeting is fixed text: it says nothing about the model's length or Vietnamese
+        # the switch greeting is fixed text: it says nothing about the model's length or language
         written = turn.segments[turn.fixed_segments :]
-        recent = _recent_segments(stored, written, _wrote_vietnamese(user_msg))
+        learner_line = _learner_line(user_msg)
+        # a learner in distress is answered in Vietnamese whatever language they used
+        learner_language: Lang | None = None
+        if learner_line is not None and turn.verdict != "support":
+            learner_language = guards.learner_language(learner_line, self.wordlist)
         scenario = turn.ctx.scenario
         turn.flags += guards.check_turn(
             written,
             address=turn.snapshot.address,
             cefr=turn.snapshot.learner.cefr,
             mistakes_recorded=turn.mistakes,
-            recent_vi_ratio=guards.vi_ratio(recent),
+            learner_language=learner_language,
             grounding=_grounding_texts(stored, user_msg, scenario),
             check_numbers=turn.ctx.mode != "scenario",  # role-play invents prices and times
             wordlist=self.wordlist,
             exempt_words=scenario.targets if scenario else (),
-            learner_text=_learner_line(user_msg) or "",
+            learner_text=learner_line or "",
         )
         if turn.parser.dropped_chars:
             turn.flags.append("dropped_chars")
@@ -1073,18 +1076,6 @@ def _for_model(item: StoredMessage) -> StoredMessage:
     return item.model_copy(update={"message": message})
 
 
-def _skip_for_ratio(item: StoredMessage) -> bool:
-    """Whether the answer to this user message says nothing about the level's Vietnamese ratio.
-
-    The opener is fixed text, a teacher switch starts with the fixed greeting of the new teacher,
-    and a learner who writes in Vietnamese is answered in Vietnamese at every level.
-    """
-    texts = [p.text for p in item.message.content if isinstance(p, TextPart)]
-    if texts == [SESSION_START_NOTE] or any(t.startswith(SWITCH_NOTE_START) for t in texts):
-        return True
-    return _wrote_vietnamese(item)
-
-
 def _learner_line(item: StoredMessage) -> str | None:
     """What the learner said in a user message, without the prefix; None when it has no line."""
     prefixes = tuple(LEARNER_PREFIX.values())
@@ -1092,37 +1083,6 @@ def _learner_line(item: StoredMessage) -> str | None:
         if isinstance(part, TextPart) and part.text.startswith(prefixes):
             return part.text.split(":", 1)[1]
     return None
-
-
-def _wrote_vietnamese(item: StoredMessage) -> bool:
-    """Whether the learner's line in a user message is mostly Vietnamese."""
-    line = _learner_line(item)
-    return line is not None and guards.looks_vietnamese(line)
-
-
-def _recent_segments(
-    stored: list[StoredMessage], current: list[Segment], current_in_vietnamese: bool
-) -> list[Segment]:
-    """Segments of the last assistant turns plus the current one, for the Vietnamese ratio.
-
-    Turns answering a message for which ``_skip_for_ratio`` holds are left out.
-    """
-    turns: list[tuple[StoredMessage, bool]] = []
-    skip = False
-    for item in stored:
-        if item.message.role == "user":
-            skip = _skip_for_ratio(item)
-        elif item.message.role == "assistant":
-            turns.append((item, skip))
-    assistants = [item for item, skipped in turns[-RECENT_RATIO_TURNS:] if not skipped]
-    segments: list[Segment] = []
-    for item in assistants:
-        parser = LangTagParser()
-        for part in item.message.content:
-            if isinstance(part, TextPart):
-                segments += parser.feed(part.text)
-        segments += parser.finish()
-    return segments if current_in_vietnamese else [*segments, *current]
 
 
 def _grounding_texts(

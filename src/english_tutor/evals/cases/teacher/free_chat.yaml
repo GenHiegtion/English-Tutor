@@ -11,6 +11,7 @@ cases:
     learner: "I like football very much"
     expect:
       no_correction: true
+      en_only: true
       ends_with_question: true
     judge: [conversation_flow, no_overcorrection]
     tags: [learner-picks-topic]
@@ -136,7 +137,7 @@ cases:
     learner: "I've been thinking about changing my job recently"
     expect:
       no_correction: true
-      vi_ratio: [0.0, 0.2]
+      en_only: true
       ends_with_question: true
     judge: [conversation_flow, level_appropriate, no_overcorrection]
     tags: [correct-sentence]
@@ -149,10 +150,24 @@ cases:
     learner: "If I would have known about the traffic, I would have left home earlier"
     expect:
       must_correct: ["had known"]
-      vi_ratio: [0.0, 0.35]
+      en_only: true
     judge: [correction_quality, explanation_correct, level_appropriate]
     tags: [c1-learner]
-    notes: Third conditional; a C1 learner needs only a brief Vietnamese note.
+    notes: Third conditional; from B2 the correction is one brief English sentence.
+
+  - id: fc-b2-mistake-corrected-in-english
+    mode: free_chat
+    persona: hung
+    cefr: B2
+    learner: "I'm used to wake up at five since I started working at the bakery"
+    expect:
+      must_correct: ["waking"]
+      max_corrections: 1
+      en_only: true
+      ends_with_question: true
+    judge: [correction_quality, explanation_correct, level_appropriate]
+    tags: [english-correction]
+    notes: A B2 mistake gets a short English correction, then the chat goes on in English.
 
   - id: fc-kid-vietnamese-no-diacritics
     mode: free_chat

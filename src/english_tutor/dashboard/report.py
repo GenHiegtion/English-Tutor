@@ -32,7 +32,7 @@ TEACHER_FLAGS: tuple[str, ...] = (
     "address_mismatch",
     "asked_personal_info",
     "cefr_overshoot",
-    "vi_ratio_off",
+    "language_mismatch",
     "too_long",
     "too_many_corrections",
     "ungrounded_number",

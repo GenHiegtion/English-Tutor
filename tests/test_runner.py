@@ -345,20 +345,33 @@ async def test_echoing_the_learner_corrected_is_not_a_cefr_overshoot(stores):
     assert "cefr_overshoot" not in events[-1].guard_flags
 
 
-async def test_turns_answering_a_vietnamese_question_do_not_count_for_the_vi_ratio(
-    stores, scenario
-):
-    # 16 Vietnamese words, then 4 Vietnamese + 5 English: 44% alone (off the A1 target of 70%),
-    # 80% (on target) if the first turn were counted too.
-    answer = "<vi>Vì có yesterday là chuyện đã qua nên mình dùng went thay cho go nhé.</vi>"
-    mixed = "<vi>Bạn nói đúng rồi.</vi><en>I went to school yesterday.</en>"
-    service = make_service(stores, FakeProvider([reply(answer), reply(mixed)]))
+async def test_the_reply_must_follow_the_learners_language(stores, scenario):
+    english_only = "<en>Went is the past of go. What did you do there?</en>"
+    vi_praise = "<vi>Bạn viết đúng rồi.</vi><en>What did you do there?</en>"
+    service = make_service(stores, FakeProvider([reply(english_only), reply(vi_praise)]))
     await open_session(service, scenario)
 
     asked = await collect(service, turn_ctx("t1", "Tại sao phải dùng went vậy?", scenario=scenario))
-    assert "vi_ratio_off" not in asked[-1].guard_flags
-    later = await collect(service, turn_ctx("t2", "I go to school yesterday", scenario=scenario))
-    assert "vi_ratio_off" in later[-1].guard_flags
+    assert "language_mismatch" in asked[-1].guard_flags  # a Vietnamese question, no Vietnamese
+    correct = await collect(service, turn_ctx("t2", "I went to school.", scenario=scenario))
+    assert "language_mismatch" in correct[-1].guard_flags  # nothing to correct: all English
+
+
+async def test_a_vietnamese_correction_below_b2_is_not_a_language_mismatch(stores, scenario):
+    fix = (
+        "record_mistake",
+        {
+            "type": "grammar",
+            "original": "go",
+            "corrected": "went",
+            "explanation_vi": "Chuyện đã qua thì dùng went.",
+        },
+    )
+    answer = "<vi>Bạn kể rõ lắm, chỉ cần nói went thay cho go.</vi><en>What did you buy?</en>"
+    service = make_service(stores, FakeProvider([reply(answer, [fix])]))
+    await open_session(service, scenario)
+    events = await collect(service, turn_ctx("t1", "I go to the shop yesterday", scenario=scenario))
+    assert "language_mismatch" not in events[-1].guard_flags
 
 
 @pytest.mark.parametrize(
@@ -392,19 +405,19 @@ async def test_free_chat_opener_does_not_call_llm(stores, cefr, lines):
     assert again[0].reason == "invalid_context"
 
 
-async def test_the_fixed_opener_does_not_count_for_the_vi_ratio(stores, scenario):
+async def test_the_fixed_opener_is_not_checked_for_language(stores, scenario):
     _, _, learners = stores
-    learners.put(LearnerProfile(user_id="u1", cefr="C1"))  # target 10% Vietnamese
+    learners.put(LearnerProfile(user_id="u1", cefr="C1"))
     service = make_service(stores, FakeProvider([reply("<en>Sure, coming right up.</en>")]))
     await open_session(service, scenario)
     await collect(service, turn_ctx("t0", None, scenario=scenario))  # a Vietnamese intro line
     events = await collect(service, turn_ctx("t1", "A latte, please.", scenario=scenario))
-    assert "vi_ratio_off" not in events[-1].guard_flags
+    assert "language_mismatch" not in events[-1].guard_flags
 
 
-async def test_the_switch_greeting_does_not_count_for_length_or_vi_ratio(stores, scenario):
+async def test_the_switch_greeting_does_not_count_for_length_or_language(stores, scenario):
     _, _, learners = stores
-    learners.put(LearnerProfile(user_id="u1", cefr="C1"))  # target 10% Vietnamese
+    learners.put(LearnerProfile(user_id="u1", cefr="C1"))
     # 3 English sentences: 5 with the 2-sentence Vietnamese greeting (over the limit of 4)
     english = "<en>A latte, sure. Hot or iced? Anything else today?</en>"
     provider = FakeProvider([reply("<en>Okay then.</en>"), reply(english), reply(english)])
@@ -418,11 +431,11 @@ async def test_the_switch_greeting_does_not_count_for_length_or_vi_ratio(stores,
     assert switched[0].text.startswith("Chào bạn, tôi là Hùng.")
     flags = switched[-1].guard_flags
     assert "persona_switched" in flags
-    assert "too_long" not in flags and "vi_ratio_off" not in flags
+    assert "too_long" not in flags and "language_mismatch" not in flags
     later = await collect(
         service, turn_ctx("t3", "Iced, please.", persona_id="hung", scenario=scenario)
     )
-    assert "vi_ratio_off" not in later[-1].guard_flags  # the greeting stays out of the history
+    assert "language_mismatch" not in later[-1].guard_flags
 
 
 async def test_a_question_asked_only_through_the_tool_is_said(stores, scenario):
